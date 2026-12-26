@@ -3,6 +3,7 @@ package com.tiktuz.player.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,8 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.tiktuz.player.data.DownloadStorageManager
 import com.tiktuz.player.ui.screens.CarModeScreen
 import com.tiktuz.player.ui.screens.LibraryScreen
 import com.tiktuz.player.ui.screens.LoginScreen
@@ -51,6 +56,7 @@ fun TiktuzRoot(viewModel: MainViewModel) {
     val selectedPlaylist by viewModel.selectedPlaylist.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
+    val isMovingFolder by viewModel.isMovingFolder.collectAsState()
     val loginState by viewModel.loginState.collectAsState()
     val playerState by viewModel.playerState.collectAsState()
     val downloadState by viewModel.downloadState.collectAsState()
@@ -61,6 +67,7 @@ fun TiktuzRoot(viewModel: MainViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentScreen by rememberSaveable { mutableStateOf(TiktuzScreen.LIBRARY) }
+    var pendingDownloadFolderUri by remember { mutableStateOf<Uri?>(null) }
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -92,6 +99,20 @@ fun TiktuzRoot(viewModel: MainViewModel) {
         }
     }
 
+    val downloadFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            pendingDownloadFolderUri = uri
+        }
+    }
+
     val triggerDeviceScan = {
         val granted = ContextCompat.checkSelfPermission(
             context,
@@ -106,6 +127,10 @@ fun TiktuzRoot(viewModel: MainViewModel) {
 
     val triggerFolderPicker = {
         folderPickerLauncher.launch(null)
+    }
+
+    val triggerDownloadFolderPicker = {
+        downloadFolderPickerLauncher.launch(null)
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -226,11 +251,14 @@ fun TiktuzRoot(viewModel: MainViewModel) {
                     settings = settings,
                     storageStats = storageStats,
                     downloadState = downloadState,
+                    isMovingFolder = isMovingFolder,
                     onBack = { currentScreen = TiktuzScreen.LIBRARY },
                     onRefreshStats = viewModel::refreshStorageStats,
                     onScanDeviceMusic = triggerDeviceScan,
                     onPickLocalFolder = triggerFolderPicker,
                     onRemoveLocalMusic = viewModel::removeLocalMusicFromLibrary,
+                    onOpenDownloadsFolder = viewModel::openDownloadsFolder,
+                    onChangeDownloadsFolder = triggerDownloadFolderPicker,
                     onOpenLogin = { currentScreen = TiktuzScreen.LOGIN },
                     onFormatChange = viewModel::setDownloadFormat,
                     onBitrateChange = viewModel::setDownloadBitrate,
@@ -245,6 +273,44 @@ fun TiktuzRoot(viewModel: MainViewModel) {
                     onDisconnectServer = viewModel::disconnectServer
                 )
             }
+        }
+
+        val chosenFolder = pendingDownloadFolderUri
+        if (chosenFolder != null) {
+            val label = remember(chosenFolder) {
+                DownloadStorageManager.extractFolderDisplayLabel(context, chosenFolder)
+            }
+            AlertDialog(
+                onDismissRequest = { pendingDownloadFolderUri = null },
+                title = { Text("Cambiar carpeta de descargas") },
+                text = {
+                    Text(
+                        "Carpeta seleccionada: $label\n\n" +
+                            "• \"Mover canciones\": traslada tus canciones ya descargadas a esta nueva carpeta sin volver a bajarlas.\n" +
+                            "• \"Solo conectar\": usa esta carpeta (y detecta automáticamente canciones que ya hayas movido ahí)."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingDownloadFolderUri = null
+                            viewModel.changeDownloadFolder(chosenFolder, moveExistingFiles = true)
+                        }
+                    ) {
+                        Text("Mover canciones")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            pendingDownloadFolderUri = null
+                            viewModel.changeDownloadFolder(chosenFolder, moveExistingFiles = false)
+                        }
+                    ) {
+                        Text("Solo conectar")
+                    }
+                }
+            )
         }
 
         SnackbarHost(

@@ -27,6 +27,13 @@ data class StorageStats(
     val cachedLyricsCount: Int = 0
 )
 
+data class MoveFolderResult(
+    val movedCount: Int,
+    val reconciledCount: Int,
+    val failedCount: Int,
+    val folderLabel: String
+)
+
 class MusicRepository(
     private val context: Context,
     val database: TiktuzDatabase,
@@ -38,8 +45,8 @@ class MusicRepository(
     private val playlistDao = database.playlistDao()
     private val lyricsDao = database.lyricsDao()
 
-    val musicDir: File
-        get() = File(context.filesDir, "music").apply { mkdirs() }
+    val tempDownloadDir: File
+        get() = File(context.cacheDir, "download_tmp").apply { mkdirs() }
 
     val coverCacheDir: File
         get() = File(context.cacheDir, "image_cache")
@@ -66,6 +73,213 @@ class MusicRepository(
     suspend fun getSongsForPlaylist(playlistId: String): List<SongEntity> =
         playlistDao.getSongsForPlaylist(playlistId)
 
+    /**
+     * Reconciles Room song entries against actual audio files on disk (custom folder,
+     * public Music/Tiktuz, and legacy private filesDir/music). Also migrates any legacy
+     * private downloads from v1.0.0/v1.0.1 into the visible folder automatically so
+     * users never lose or re-download songs across app updates!
+     */
+    suspend fun reconcileDownloadsFromDisk(): Int = withContext(Dispatchers.IO) {
+        val currentSettings = settings.getSettings()
+        val customUri = currentSettings.downloadFolderUri
+        val subsonicSongs = songDao.getSongsBySource(SongSource.SUBSONIC)
+        if (subsonicSongs.isEmpty()) return@withContext 0
+
+        val indexed = DownloadStorageManager.indexAllExistingDownloads(context, customUri)
+        val byNormalizedName = HashMap<String, IndexedAudioEntry>()
+        val byLegacyId = HashMap<String, IndexedAudioEntry>()
+        for (entry in indexed) {
+            if (entry.baseNameNormalized.isNotBlank() && entry.baseNameNormalized !in byNormalizedName) {
+                byNormalizedName[entry.baseNameNormalized] = entry
+            }
+            val legacy = entry.legacyIdCandidate
+            if (!legacy.isNullOrBlank() && legacy !in byLegacyId) {
+                byLegacyId[legacy] = entry
+            }
+        }
+
+        val privateDirPrefix = DownloadStorageManager.legacyPrivateMusicDir(context).absolutePath
+        var reconciledCount = 0
+
+        for (song in subsonicSongs) {
+            val currentPath = song.localPath
+            val currentlyReadable = DownloadStorageManager.isReadable(context, currentPath)
+
+            if (currentlyReadable && currentPath != null) {
+                // If stored inside legacy private dir, migrate seamlessly to visible Music/Tiktuz (or custom folder)
+                if (currentPath.startsWith(privateDirPrefix)) {
+                    val srcFile = File(currentPath)
+                    val ext = song.downloadedFormat?.takeIf { it.isNotBlank() }
+                        ?: srcFile.extension.ifBlank { "opus" }
+                    val migrated = runCatching {
+                        DownloadStorageManager.saveDownloadedTempFile(
+                            context = context,
+                            tempFile = srcFile,
+                            song = song,
+                            extension = ext,
+                            customFolderUri = customUri
+                        )
+                    }.getOrNull()
+                    if (migrated != null && migrated.pathOrUri != currentPath &&
+                        DownloadStorageManager.isReadable(context, migrated.pathOrUri)
+                    ) {
+                        songDao.updateDownloadInfo(
+                            songId = song.id,
+                            localPath = migrated.pathOrUri,
+                            format = migrated.format,
+                            sizeBytes = migrated.sizeBytes,
+                            state = DownloadState.DOWNLOADED
+                        )
+                        srcFile.delete()
+                        reconciledCount++
+                        continue
+                    }
+                }
+                if (song.downloadState != DownloadState.DOWNLOADED) {
+                    songDao.updateDownloadState(song.id, DownloadState.DOWNLOADED)
+                    reconciledCount++
+                }
+                continue
+            }
+
+            // Try matching an existing file on disk by clean "Artist - Title" or legacy song ID
+            val expectedKey = DownloadStorageManager.normalizeMatchKey(
+                DownloadStorageManager.buildCleanBaseName(song.artist, song.title)
+            )
+            val titleOnlyKey = DownloadStorageManager.normalizeMatchKey(song.title)
+            val legacyId = DownloadStorageManager.legacySafeId(song.id)
+
+            val matched = byNormalizedName[expectedKey]
+                ?: byLegacyId[legacyId]
+                ?: byNormalizedName[titleOnlyKey]
+
+            if (matched != null) {
+                // Migrate legacy private match to visible folder if applicable
+                var finalPath = matched.pathOrUri
+                var finalFormat = matched.extension
+                var finalSize = matched.sizeBytes
+                if (finalPath.startsWith(privateDirPrefix)) {
+                    val srcFile = File(finalPath)
+                    val migrated = runCatching {
+                        DownloadStorageManager.saveDownloadedTempFile(
+                            context = context,
+                            tempFile = srcFile,
+                            song = song,
+                            extension = finalFormat,
+                            customFolderUri = customUri
+                        )
+                    }.getOrNull()
+                    if (migrated != null && migrated.pathOrUri != finalPath &&
+                        DownloadStorageManager.isReadable(context, migrated.pathOrUri)
+                    ) {
+                        srcFile.delete()
+                        finalPath = migrated.pathOrUri
+                        finalFormat = migrated.format
+                        finalSize = migrated.sizeBytes
+                    }
+                }
+                songDao.updateDownloadInfo(
+                    songId = song.id,
+                    localPath = finalPath,
+                    format = finalFormat,
+                    sizeBytes = finalSize,
+                    state = DownloadState.DOWNLOADED
+                )
+                reconciledCount++
+            } else if (song.downloadState == DownloadState.DOWNLOADED && !currentlyReadable) {
+                // File was deleted externally by user -> mark not downloaded
+                songDao.updateDownloadInfo(
+                    songId = song.id,
+                    localPath = null,
+                    format = null,
+                    sizeBytes = 0L,
+                    state = DownloadState.NOT_DOWNLOADED
+                )
+            }
+        }
+        reconciledCount
+    }
+
+    /**
+     * Changes the downloads folder to a user-chosen SAF directory.
+     * - If moveExistingFiles == true: copies every already-downloaded track into the new folder,
+     *   updates DB paths, and removes old copies only after verifying each new copy.
+     * - If moveExistingFiles == false: immediately reconciles any audio files already present
+     *   in the chosen folder (e.g., if user moved the folder manually in their file manager).
+     */
+    suspend fun changeDownloadFolder(
+        newTreeUri: Uri,
+        moveExistingFiles: Boolean
+    ): Result<MoveFolderResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val label = DownloadStorageManager.extractFolderDisplayLabel(context, newTreeUri)
+            val newUriStr = newTreeUri.toString()
+
+            var moved = 0
+            var failed = 0
+
+            if (moveExistingFiles) {
+                val downloaded = songDao.getDownloadedSubsonicSongs()
+                for (song in downloaded) {
+                    val oldPath = song.localPath ?: continue
+                    if (!DownloadStorageManager.isReadable(context, oldPath)) continue
+
+                    val ext = song.downloadedFormat?.takeIf { it.isNotBlank() } ?: "opus"
+                    val tempCopy = File(tempDownloadDir, "move_${DownloadStorageManager.legacySafeId(song.id)}.$ext")
+                    try {
+                        val copied = DownloadStorageManager.openInputStream(context, oldPath)?.use { input ->
+                            tempCopy.outputStream().use { out ->
+                                input.copyTo(out, 16 * 1024)
+                            }
+                            true
+                        } ?: false
+
+                        if (!copied || tempCopy.length() < 1024L) {
+                            failed++
+                            continue
+                        }
+
+                        val saved = DownloadStorageManager.saveDownloadedTempFile(
+                            context = context,
+                            tempFile = tempCopy,
+                            song = song,
+                            extension = ext,
+                            customFolderUri = newUriStr
+                        )
+
+                        if (saved.pathOrUri != oldPath && DownloadStorageManager.isReadable(context, saved.pathOrUri)) {
+                            songDao.updateDownloadInfo(
+                                songId = song.id,
+                                localPath = saved.pathOrUri,
+                                format = saved.format,
+                                sizeBytes = saved.sizeBytes,
+                                state = DownloadState.DOWNLOADED
+                            )
+                            DownloadStorageManager.deleteAudioFile(context, oldPath)
+                            moved++
+                        } else {
+                            failed++
+                        }
+                    } catch (_: Exception) {
+                        failed++
+                    } finally {
+                        tempCopy.delete()
+                    }
+                }
+            }
+
+            settings.setDownloadFolder(newUriStr, label)
+            val reconciled = reconcileDownloadsFromDisk()
+
+            MoveFolderResult(
+                movedCount = moved,
+                reconciledCount = reconciled,
+                failedCount = failed,
+                folderLabel = label
+            )
+        }
+    }
+
     suspend fun syncLibrary(): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val config = settings.getSettings().server
@@ -73,15 +287,13 @@ class MusicRepository(
                 throw IllegalStateException("Servidor no configurado")
             }
 
-            // Only touch subsonic songs — preserve local device songs untouched
             val existingById = songDao.getSongsBySource(SongSource.SUBSONIC).associateBy { it.id }
             val remoteSongs = api.fetchAllSongs(config)
 
             val merged = remoteSongs.map { remote ->
                 val prev = existingById[remote.id]
-                val validLocalFile = prev?.localPath?.let { path ->
-                    !path.startsWith("content://") && File(path).let { it.exists() && it.length() > 1024L }
-                } == true
+                val validLocalFile = prev?.localPath != null &&
+                    DownloadStorageManager.isReadable(context, prev.localPath)
 
                 SongEntity(
                     id = remote.id,
@@ -108,12 +320,15 @@ class MusicRepository(
                 existingById.values
                     .filter { it.id !in keepIds }
                     .forEach { removed ->
-                        removed.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it).delete() }
+                        DownloadStorageManager.deleteAudioFile(context, removed.localPath)
                     }
                 if (keepIds.size <= 900) {
                     songDao.deleteSubsonicSongsNotIn(keepIds.toList())
                 }
             }
+
+            // Reconcile against actual audio files already on disk so nothing ever re-downloads!
+            reconcileDownloadsFromDisk()
 
             runCatching {
                 val playlists = api.fetchPlaylists(config)
@@ -144,8 +359,13 @@ class MusicRepository(
         runCatching {
             settings.setLocalMediaScanEnabled(true)
             val existingLocal = songDao.getSongsBySource(SongSource.LOCAL).associateBy { it.id }
+            val trackedDownloadPaths = songDao.getDownloadedSubsonicSongs()
+                .mapNotNull { it.localPath }
+                .toSet()
+
             val scanned = LocalMusicScanner.scanDeviceMediaStore(context, existingLocal)
-            // Keep SAF folder songs while replacing MediaStore entries
+                .filter { it.localPath !in trackedDownloadPaths }
+
             val safExisting = existingLocal.values.filter { it.id.startsWith("local_saf_") }
             songDao.deleteSongsBySource(SongSource.LOCAL)
             if (safExisting.isNotEmpty()) {
@@ -174,12 +394,15 @@ class MusicRepository(
         runCatching {
             val currentSettings = settings.getSettings()
             val existingLocal = songDao.getSongsBySource(SongSource.LOCAL).associateBy { it.id }
+            val trackedDownloadPaths = songDao.getDownloadedSubsonicSongs()
+                .mapNotNull { it.localPath }
+                .toSet()
             val collected = LinkedHashMap<String, SongEntity>()
 
             if (currentSettings.localMediaScanEnabled) {
-                LocalMusicScanner.scanDeviceMediaStore(context, existingLocal).forEach {
-                    collected[it.id] = it
-                }
+                LocalMusicScanner.scanDeviceMediaStore(context, existingLocal)
+                    .filter { it.localPath !in trackedDownloadPaths }
+                    .forEach { collected[it.id] = it }
             }
             for (uriStr in currentSettings.localFolderUris) {
                 runCatching {
@@ -217,11 +440,10 @@ class MusicRepository(
     suspend fun deleteLocalSong(songId: String) = withContext(Dispatchers.IO) {
         val song = songDao.getSongById(songId) ?: return@withContext
         if (song.isLocalDevice) {
-            // Only remove from Tiktuz list — NEVER delete user's personal audio file on device!
             songDao.deleteSongById(songId)
             return@withContext
         }
-        song.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it).delete() }
+        DownloadStorageManager.deleteAudioFile(context, song.localPath)
         songDao.updateDownloadInfo(
             songId = songId,
             localPath = null,
@@ -267,20 +489,21 @@ class MusicRepository(
         var validCount = 0
         var totalMusicBytes = 0L
         for (song in downloaded) {
-            val file = song.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it) }
-            if (file != null && file.exists()) {
+            val path = song.localPath ?: continue
+            if (DownloadStorageManager.isReadable(context, path)) {
                 validCount++
-                totalMusicBytes += file.length()
+                val bytes = song.downloadedSizeBytes.takeIf { it > 0L }
+                    ?: DownloadStorageManager.getFileSize(context, path)
+                totalMusicBytes += bytes
             }
         }
         val localCount = songDao.getSongsBySource(SongSource.LOCAL).size
-        val dirBytes = folderSize(musicDir)
         val coverBytes = folderSize(coverCacheDir)
         val lyricsCount = lyricsDao.getLyricsCount()
 
         StorageStats(
             downloadedSongsCount = validCount,
-            downloadedBytes = maxOf(totalMusicBytes, dirBytes),
+            downloadedBytes = totalMusicBytes,
             localDeviceSongsCount = localCount,
             coverCacheBytes = coverBytes,
             cachedLyricsCount = lyricsCount
@@ -300,7 +523,11 @@ class MusicRepository(
     }
 
     suspend fun clearAllDownloadedMusic() = withContext(Dispatchers.IO) {
-        musicDir.listFiles()?.forEach { it.delete() }
+        val downloaded = songDao.getDownloadedSubsonicSongs()
+        for (song in downloaded) {
+            DownloadStorageManager.deleteAudioFile(context, song.localPath)
+        }
+        DownloadStorageManager.legacyPrivateMusicDir(context).listFiles()?.forEach { it.delete() }
         songDao.clearAllSubsonicDownloadMetadata()
     }
 
@@ -310,7 +537,8 @@ class MusicRepository(
     }
 
     suspend fun disconnectServerOnly() = withContext(Dispatchers.IO) {
-        clearAllDownloadedMusic()
+        // Keep user's downloaded files in their visible folder unless they explicitly delete them;
+        // just disconnect server credentials and remove server DB entries.
         clearLyricsCache()
         playlistDao.deleteAllPlaylistSongs()
         playlistDao.deleteAllPlaylists()
@@ -318,14 +546,8 @@ class MusicRepository(
         settings.clearServerConfig()
     }
 
-    fun isValidLocalFile(song: SongEntity): Boolean {
-        val path = song.localPath ?: return false
-        if (path.startsWith("content://")) {
-            return true
-        }
-        val file = File(path)
-        return file.exists() && file.length() > 1024L
-    }
+    fun isValidLocalFile(song: SongEntity): Boolean =
+        DownloadStorageManager.isReadable(context, song.localPath)
 
     private fun folderSize(dir: File): Long {
         if (!dir.exists()) return 0L

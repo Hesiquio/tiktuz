@@ -55,7 +55,9 @@ data class AppSettings(
     val hideCoverArt: Boolean = false,
     val sortOrder: SortOrder = SortOrder.RECENT,
     val localFolderUris: Set<String> = emptySet(),
-    val localMediaScanEnabled: Boolean = false
+    val localMediaScanEnabled: Boolean = false,
+    val downloadFolderUri: String? = null,
+    val downloadFolderLabel: String = "Music/Tiktuz"
 )
 
 data class PlaybackResumeState(
@@ -80,6 +82,8 @@ class SettingsRepository(private val context: Context) {
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val LOCAL_FOLDER_URIS = stringSetPreferencesKey("local_folder_uris")
         val LOCAL_MEDIA_SCAN = booleanPreferencesKey("local_media_scan_enabled")
+        val DOWNLOAD_FOLDER_URI = stringPreferencesKey("download_folder_uri")
+        val DOWNLOAD_FOLDER_LABEL = stringPreferencesKey("download_folder_label")
 
         // Resume state
         val RESUME_QUEUE_IDS = stringPreferencesKey("resume_queue_ids")
@@ -103,7 +107,9 @@ class SettingsRepository(private val context: Context) {
             hideCoverArt = prefs[Keys.HIDE_COVER_ART] ?: false,
             sortOrder = SortOrder.fromName(prefs[Keys.SORT_ORDER]),
             localFolderUris = prefs[Keys.LOCAL_FOLDER_URIS] ?: emptySet(),
-            localMediaScanEnabled = prefs[Keys.LOCAL_MEDIA_SCAN] ?: false
+            localMediaScanEnabled = prefs[Keys.LOCAL_MEDIA_SCAN] ?: false,
+            downloadFolderUri = prefs[Keys.DOWNLOAD_FOLDER_URI],
+            downloadFolderLabel = prefs[Keys.DOWNLOAD_FOLDER_LABEL] ?: "Music/Tiktuz"
         )
     }
 
@@ -186,6 +192,17 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLocalMediaScanEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LOCAL_MEDIA_SCAN] = enabled
+        }
+    }
+
+    suspend fun setDownloadFolder(uri: String?, label: String) {
+        context.dataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) {
+                prefs.remove(Keys.DOWNLOAD_FOLDER_URI)
+            } else {
+                prefs[Keys.DOWNLOAD_FOLDER_URI] = uri
+            }
+            prefs[Keys.DOWNLOAD_FOLDER_LABEL] = label
         }
     }
 

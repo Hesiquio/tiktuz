@@ -16,8 +16,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.tiktuz.player.MainActivity
 import com.tiktuz.player.TiktuzApp
+import com.tiktuz.player.data.DownloadStorageManager
 import com.tiktuz.player.data.db.DownloadState
 import com.tiktuz.player.data.db.SongEntity
+import com.tiktuz.player.data.prefs.AudioFormat
+import com.tiktuz.player.data.prefs.ServerConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +105,7 @@ class MusicDownloadService : Service() {
         activeJob?.cancel()
         val notification = buildNotification(
             title = "Preparando descargas...",
-            content = "Conectando con tu servidor",
+            content = "Verificando archivos ya descargados",
             progress = 0,
             max = 0
         )
@@ -132,10 +135,13 @@ class MusicDownloadService : Service() {
                 return@launch
             }
 
+            // Reconcile existing files on disk first so already-downloaded songs are NEVER downloaded again!
+            repo.reconcileDownloadsFromDisk()
+
             val targets: List<SongEntity> = if (songIds == null) {
                 repo.getNotDownloadedSongs().filter { !repo.isValidLocalFile(it) }
             } else {
-                repo.getSongsByIds(songIds).filter { !repo.isValidLocalFile(it) }
+                repo.getSongsByIds(songIds).filter { !it.isLocalDevice && !repo.isValidLocalFile(it) }
             }
 
             if (targets.isEmpty()) {
@@ -148,6 +154,7 @@ class MusicDownloadService : Service() {
 
             val format = settings.downloadFormat
             val bitrate = settings.downloadBitrate
+            val customFolderUri = settings.downloadFolderUri
             val formatSummary = "${format.apiValue.uppercase()} ${bitrate}k"
 
             targets.forEach { songDao.updateDownloadState(it.id, DownloadState.QUEUED) }
@@ -191,7 +198,13 @@ class MusicDownloadService : Service() {
                                 max = total
                             )
 
-                            val ok = downloadSingleSong(song, settings.server, format.apiValue, format.extension, bitrate)
+                            val ok = downloadSingleSong(
+                                song = song,
+                                serverConfig = settings.server,
+                                format = format,
+                                bitrate = bitrate,
+                                customFolderUri = customFolderUri
+                            )
                             if (ok) {
                                 completed.incrementAndGet()
                             } else {
@@ -222,7 +235,7 @@ class MusicDownloadService : Service() {
                     failed.get() > 0 ->
                         "Descarga terminada: ${completed.get()} listas, ${failed.get()} con error"
                     else ->
-                        "Listo: ${completed.get()} canciones descargadas en $formatSummary"
+                        "Listo: ${completed.get()} canciones guardadas en ${settings.downloadFolderLabel}"
                 }
 
                 DownloadStatusBus.update {
@@ -245,20 +258,18 @@ class MusicDownloadService : Service() {
 
     private suspend fun downloadSingleSong(
         song: SongEntity,
-        serverConfig: com.tiktuz.player.data.prefs.ServerConfig,
-        formatApi: String,
-        extension: String,
-        bitrate: Int
+        serverConfig: ServerConfig,
+        format: AudioFormat,
+        bitrate: Int,
+        customFolderUri: String?
     ): Boolean {
         val app = application as TiktuzApp
         val repo = app.musicRepository
         val songDao = app.database.songDao()
 
-        val formatEnum = com.tiktuz.player.data.prefs.AudioFormat.fromApi(formatApi)
-        val url = repo.api.buildStreamUrl(serverConfig, song.id, formatEnum, bitrate)
-        val safeId = song.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        val finalFile = File(repo.musicDir, "${safeId}.$extension")
-        val tempFile = File(repo.musicDir, "${safeId}.$extension.tmp")
+        val url = repo.api.buildStreamUrl(serverConfig, song.id, format, bitrate)
+        val safeId = DownloadStorageManager.legacySafeId(song.id)
+        val tempFile = File(repo.tempDownloadDir, "${safeId}.${format.extension}.tmp")
 
         return try {
             val request = Request.Builder().url(url).get().build()
@@ -281,25 +292,22 @@ class MusicDownloadService : Service() {
                 return false
             }
 
-            if (finalFile.exists()) finalFile.delete()
-            if (!tempFile.renameTo(finalFile)) {
-                tempFile.copyTo(finalFile, overwrite = true)
-                tempFile.delete()
-            }
+            val saved = DownloadStorageManager.saveDownloadedTempFile(
+                context = this,
+                tempFile = tempFile,
+                song = song,
+                extension = format.extension,
+                customFolderUri = customFolderUri
+            )
+            tempFile.delete()
 
-            // Clean up older file with different extension if user switched format
-            val otherExt = if (extension == "opus") "mp3" else "opus"
-            File(repo.musicDir, "${safeId}.$otherExt").takeIf { it.exists() }?.delete()
-
-            val finalSize = finalFile.length()
             songDao.updateDownloadInfo(
                 songId = song.id,
-                localPath = finalFile.absolutePath,
-                format = formatApi,
-                sizeBytes = finalSize,
+                localPath = saved.pathOrUri,
+                format = format.apiValue,
+                sizeBytes = saved.sizeBytes,
                 state = DownloadState.DOWNLOADED
             )
-            // Notify player controller if this song is in queue
             songDao.getSongById(song.id)?.let { updated ->
                 app.playerController.refreshSongInQueue(updated)
             }

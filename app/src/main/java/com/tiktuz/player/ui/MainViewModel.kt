@@ -83,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _isMovingFolder = MutableStateFlow(false)
+    val isMovingFolder: StateFlow<Boolean> = _isMovingFolder.asStateFlow()
+
     private val _loginState = MutableStateFlow(LoginUiState())
     val loginState: StateFlow<LoginUiState> = _loginState.asStateFlow()
 
@@ -139,6 +142,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     init {
+        viewModelScope.launch {
+            // Reconcile & migrate existing downloads on startup so updates never re-download!
+            repository.reconcileDownloadsFromDisk()
+            refreshStorageStats()
+        }
         viewModelScope.launch {
             downloadState.collect { st ->
                 if (!st.statusMessage.isNullOrBlank()) {
@@ -495,6 +503,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
         return repository.api.buildCoverArtUrl(currentSettings.server, coverArtId, size)
+    }
+
+    fun openDownloadsFolder() {
+        val current = settings.value
+        val opened = com.tiktuz.player.data.DownloadStorageManager.openDownloadsFolderInFileManager(
+            app,
+            current.downloadFolderUri
+        )
+        if (!opened) {
+            _snackbarMessage.value = "Tus descargas están en: ${current.downloadFolderLabel}"
+        }
+    }
+
+    fun changeDownloadFolder(newTreeUri: Uri, moveExistingFiles: Boolean) {
+        if (_isMovingFolder.value) return
+        viewModelScope.launch {
+            _isMovingFolder.value = true
+            val result = repository.changeDownloadFolder(newTreeUri, moveExistingFiles)
+            _isMovingFolder.value = false
+            refreshStorageStats()
+            result.fold(
+                onSuccess = { res ->
+                    _snackbarMessage.value = when {
+                        moveExistingFiles && res.failedCount > 0 ->
+                            "Carpeta cambiada a ${res.folderLabel}: ${res.movedCount} movidas, ${res.failedCount} con error"
+                        moveExistingFiles ->
+                            "Listo: ${res.movedCount} canciones movidas a ${res.folderLabel}"
+                        res.reconciledCount > 0 ->
+                            "Carpeta conectada (${res.folderLabel}): ${res.reconciledCount} canciones detectadas"
+                        else ->
+                            "Nueva carpeta de descargas: ${res.folderLabel}"
+                    }
+                },
+                onFailure = { err ->
+                    _snackbarMessage.value = "No se pudo cambiar la carpeta: ${err.message ?: "error"}"
+                }
+            )
+        }
     }
 
     fun showNotice(message: String) {

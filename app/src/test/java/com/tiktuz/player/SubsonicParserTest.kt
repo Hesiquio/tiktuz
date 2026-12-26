@@ -118,4 +118,19 @@ class SubsonicParserTest {
         assertFalse(plain!!.synced)
         assertEquals(2, plain.lines.size)
     }
+
+    @Test
+    fun downloadStorageManager_sanitizesAndMatchesSpanishFilenames() {
+        val base = com.tiktuz.player.data.DownloadStorageManager.buildCleanBaseName(
+            "Daddy Yankee",
+            "Sonríele | Oficial / 2026"
+        )
+        assertEquals("Daddy Yankee - Sonríele Oficial 2026", base)
+
+        val keyA = com.tiktuz.player.data.DownloadStorageManager.normalizeMatchKey("$base.opus")
+        val keyB = com.tiktuz.player.data.DownloadStorageManager.normalizeMatchKey(
+            "daddy yankee - sonriele oficial 2026.mp3"
+        )
+        assertEquals(keyA, keyB)
+    }
 }

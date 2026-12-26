@@ -20,11 +20,13 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import com.tiktuz.player.data.StorageStats
 import com.tiktuz.player.data.prefs.AppSettings
 import com.tiktuz.player.data.prefs.AudioFormat
@@ -66,11 +69,14 @@ fun SettingsScreen(
     settings: AppSettings,
     storageStats: StorageStats,
     downloadState: DownloadProgressState,
+    isMovingFolder: Boolean,
     onBack: () -> Unit,
     onRefreshStats: () -> Unit,
     onScanDeviceMusic: () -> Unit,
     onPickLocalFolder: () -> Unit,
     onRemoveLocalMusic: () -> Unit,
+    onOpenDownloadsFolder: () -> Unit,
+    onChangeDownloadsFolder: () -> Unit,
     onOpenLogin: () -> Unit,
     onFormatChange: (AudioFormat) -> Unit,
     onBitrateChange: (Int) -> Unit,
@@ -273,6 +279,62 @@ fun SettingsScreen(
                     checked = settings.wifiOnlyDownloads,
                     onCheckedChange = onWifiOnlyChange
                 )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = TiktuzSurfaceVariant
+                )
+
+                Text(
+                    text = "Carpeta de descargas",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Ubicación actual: ${settings.downloadFolderLabel}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TiktuzMint,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Tus canciones descargadas se conservan al actualizar la app y puedes abrir o mover esta carpeta cuando quieras.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenDownloadsFolder,
+                        enabled = !isMovingFolder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Abrir carpeta", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onChangeDownloadsFolder,
+                        enabled = !isMovingFolder && !downloadState.isDownloading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isMovingFolder) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(Icons.Rounded.DriveFileMove, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Mover carpeta", maxLines = 1)
+                        }
+                    }
+                }
 
                 if (settings.server.isConfigured) {
                     Spacer(modifier = Modifier.height(12.dp))
