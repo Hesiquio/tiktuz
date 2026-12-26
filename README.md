@@ -16,10 +16,9 @@ Reproductor minimalista de música para **Navidrome / Subsonic** en Android, enf
 
 ## Instalación en Android
 
-1. Ve a la sección [**Releases**](https://github.com/Hesiquio/tiktuz/releases) de este repositorio.
-2. Descarga el archivo `tiktuz-v1.0.0.apk` en tu teléfono Android.
-3. Ábrelo e instálalo (si es la primera vez, permite *Instalar apps desconocidas* para tu navegador o gestor de archivos).
-4. Al abrir Tiktuz, ingresa la URL de tu servidor Navidrome (soporta `https://` y servidores locales `http://`), tu usuario y tu contraseña.
+1. Descarga directamente [**tiktuz-v1.0.0.apk**](https://github.com/Hesiquio/tiktuz/raw/main/releases/tiktuz-v1.0.0.apk) (o desde la sección [**Releases**](https://github.com/Hesiquio/tiktuz/releases)) en tu teléfono Android.
+2. Ábrelo e instálalo (si es la primera vez, permite *Instalar apps desconocidas* para tu navegador o gestor de archivos).
+3. Al abrir Tiktuz, ingresa la URL de tu servidor Navidrome (soporta `https://` y servidores locales `http://`), tu usuario y tu contraseña.
 
 ## Compilar desde código fuente
 
