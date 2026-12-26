@@ -1,8 +1,15 @@
 package com.tiktuz.player.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -16,7 +23,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.tiktuz.player.ui.screens.CarModeScreen
 import com.tiktuz.player.ui.screens.LibraryScreen
 import com.tiktuz.player.ui.screens.LoginScreen
@@ -27,11 +36,13 @@ enum class TiktuzScreen {
     LIBRARY,
     NOW_PLAYING,
     CAR_MODE,
-    SETTINGS
+    SETTINGS,
+    LOGIN
 }
 
 @Composable
 fun TiktuzRoot(viewModel: MainViewModel) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val allSongs by viewModel.allSongs.collectAsState()
     val visibleSongs by viewModel.visibleSongs.collectAsState()
@@ -51,6 +62,52 @@ fun TiktuzRoot(viewModel: MainViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var currentScreen by rememberSaveable { mutableStateOf(TiktuzScreen.LIBRARY) }
 
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.scanDeviceMusic()
+        } else {
+            viewModel.showNotice("Permiso denegado. También puedes elegir una carpeta manualmente.")
+        }
+    }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.addLocalFolder(uri)
+        }
+    }
+
+    val triggerDeviceScan = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            audioPermission
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.scanDeviceMusic()
+        } else {
+            audioPermissionLauncher.launch(audioPermission)
+        }
+    }
+
+    val triggerFolderPicker = {
+        folderPickerLauncher.launch(null)
+    }
+
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
         if (!msg.isNullOrBlank()) {
@@ -59,7 +116,6 @@ fun TiktuzRoot(viewModel: MainViewModel) {
         }
     }
 
-    // Handle system back navigation cleanly
     BackHandler(enabled = currentScreen != TiktuzScreen.LIBRARY || selectedPlaylist != null) {
         when {
             currentScreen != TiktuzScreen.LIBRARY -> currentScreen = TiktuzScreen.LIBRARY
@@ -68,117 +124,126 @@ fun TiktuzRoot(viewModel: MainViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (!settings.server.isConfigured) {
-            LoginScreen(
-                loginState = loginState,
-                onConnect = viewModel::connectServer
-            )
-        } else {
-            when (currentScreen) {
-                TiktuzScreen.LIBRARY -> {
-                    val downloadedCount = remember(allSongs) { allSongs.count { it.isDownloaded } }
-                    LibraryScreen(
-                        allSongsCount = allSongs.size,
-                        downloadedSongsCount = downloadedCount,
-                        visibleSongs = visibleSongs,
-                        playlists = playlists,
-                        selectedTab = selectedTab,
-                        selectedPlaylist = selectedPlaylist,
-                        searchQuery = searchQuery,
-                        settings = settings,
-                        isSyncing = isSyncing,
-                        playerState = playerState,
-                        downloadState = downloadState,
-                        sleepTimerState = sleepTimerState,
-                        buildCoverUrl = viewModel::buildCoverUrl,
-                        onSelectTab = viewModel::selectTab,
-                        onOpenPlaylist = viewModel::openPlaylist,
-                        onClosePlaylist = viewModel::closePlaylist,
-                        onSearchChange = viewModel::setSearchQuery,
-                        onSortChange = viewModel::setSortOrder,
-                        onSync = viewModel::syncLibrary,
-                        onPlaySong = { song -> viewModel.playSong(song) },
-                        onShufflePlay = viewModel::shuffleVisibleSongs,
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onDownloadAll = viewModel::downloadAllLibrary,
-                        onDownloadList = viewModel::downloadSongs,
-                        onDownloadSingle = viewModel::downloadSingleSong,
-                        onDeleteLocalSong = viewModel::deleteLocalSong,
-                        onCancelDownloads = viewModel::cancelDownloads,
-                        onOpenNowPlaying = { currentScreen = TiktuzScreen.NOW_PLAYING },
-                        onOpenCarMode = { currentScreen = TiktuzScreen.CAR_MODE },
-                        onOpenSettings = { currentScreen = TiktuzScreen.SETTINGS },
-                        onTogglePlayPause = viewModel.playerController::togglePlayPause,
-                        onNext = viewModel.playerController::next
-                    )
-                }
+        when (currentScreen) {
+            TiktuzScreen.LIBRARY -> {
+                val offlineCount = remember(allSongs) { allSongs.count { it.isDownloaded } }
+                LibraryScreen(
+                    allSongsCount = allSongs.size,
+                    offlineSongsCount = offlineCount,
+                    visibleSongs = visibleSongs,
+                    playlists = playlists,
+                    selectedTab = selectedTab,
+                    selectedPlaylist = selectedPlaylist,
+                    searchQuery = searchQuery,
+                    settings = settings,
+                    isSyncing = isSyncing,
+                    playerState = playerState,
+                    downloadState = downloadState,
+                    sleepTimerState = sleepTimerState,
+                    buildCoverUrl = viewModel::buildCoverUrl,
+                    onSelectTab = viewModel::selectTab,
+                    onOpenPlaylist = viewModel::openPlaylist,
+                    onClosePlaylist = viewModel::closePlaylist,
+                    onSearchChange = viewModel::setSearchQuery,
+                    onSortChange = viewModel::setSortOrder,
+                    onSync = viewModel::syncAllSources,
+                    onScanDeviceMusic = triggerDeviceScan,
+                    onPickLocalFolder = triggerFolderPicker,
+                    onOpenLogin = { currentScreen = TiktuzScreen.LOGIN },
+                    onPlaySong = { song -> viewModel.playSong(song) },
+                    onShufflePlay = viewModel::shuffleVisibleSongs,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onDownloadAll = viewModel::downloadAllLibrary,
+                    onDownloadList = viewModel::downloadSongs,
+                    onDownloadSingle = viewModel::downloadSingleSong,
+                    onDeleteLocalSong = viewModel::deleteLocalSong,
+                    onCancelDownloads = viewModel::cancelDownloads,
+                    onOpenNowPlaying = { currentScreen = TiktuzScreen.NOW_PLAYING },
+                    onOpenCarMode = { currentScreen = TiktuzScreen.CAR_MODE },
+                    onOpenSettings = { currentScreen = TiktuzScreen.SETTINGS },
+                    onTogglePlayPause = viewModel.playerController::togglePlayPause,
+                    onNext = viewModel.playerController::next
+                )
+            }
 
-                TiktuzScreen.NOW_PLAYING -> {
-                    NowPlayingScreen(
-                        playerState = playerState,
-                        sleepTimerState = sleepTimerState,
-                        lyricsState = lyricsState,
-                        settings = settings,
-                        buildCoverUrl = viewModel::buildCoverUrl,
-                        onBack = { currentScreen = TiktuzScreen.LIBRARY },
-                        onOpenCarMode = { currentScreen = TiktuzScreen.CAR_MODE },
-                        onTogglePlayPause = viewModel.playerController::togglePlayPause,
-                        onNext = viewModel.playerController::next,
-                        onPrevious = viewModel.playerController::previous,
-                        onSeekTo = viewModel.playerController::seekTo,
-                        onToggleShuffle = viewModel.playerController::toggleShuffle,
-                        onCycleRepeat = viewModel.playerController::cycleRepeatMode,
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onDownloadSong = viewModel::downloadSingleSong,
-                        onDeleteLocalSong = viewModel::deleteLocalSong,
-                        onPlayFromQueue = viewModel.playerController::playFromQueueIndex,
-                        onLoadLyrics = viewModel::loadLyricsForCurrentSong,
-                        onStartSleepMinutes = viewModel.sleepTimerManager::startMinutes,
-                        onStartSleepEndOfTrack = viewModel.sleepTimerManager::startEndOfTrack,
-                        onCancelSleepTimer = viewModel.sleepTimerManager::cancel
-                    )
-                }
-
-                TiktuzScreen.CAR_MODE -> {
-                    CarModeScreen(
-                        playerState = playerState,
-                        sleepTimerState = sleepTimerState,
-                        onExit = { currentScreen = TiktuzScreen.LIBRARY },
-                        onTogglePlayPause = viewModel.playerController::togglePlayPause,
-                        onNext = viewModel.playerController::next,
-                        onPrevious = viewModel.playerController::previous,
-                        onToggleShuffle = viewModel.playerController::toggleShuffle,
-                        onShuffleAllFallback = viewModel::shuffleVisibleSongs,
-                        onToggleFavorite = viewModel::toggleFavorite,
-                        onStartSleepMinutes = viewModel.sleepTimerManager::startMinutes,
-                        onStartSleepEndOfTrack = viewModel.sleepTimerManager::startEndOfTrack,
-                        onCancelSleepTimer = viewModel.sleepTimerManager::cancel
-                    )
-                }
-
-                TiktuzScreen.SETTINGS -> {
-                    SettingsScreen(
-                        settings = settings,
-                        storageStats = storageStats,
-                        downloadState = downloadState,
-                        onBack = { currentScreen = TiktuzScreen.LIBRARY },
-                        onRefreshStats = viewModel::refreshStorageStats,
-                        onFormatChange = viewModel::setDownloadFormat,
-                        onBitrateChange = viewModel::setDownloadBitrate,
-                        onWifiOnlyChange = viewModel::setWifiOnlyDownloads,
-                        onHideCoverArtChange = viewModel::setHideCoverArt,
-                        onDownloadAll = viewModel::downloadAllLibrary,
-                        onCancelDownloads = viewModel::cancelDownloads,
-                        onClearCoverCache = viewModel::clearCoverArtCache,
-                        onClearLyricsCache = viewModel::clearLyricsCache,
-                        onClearAllCache = viewModel::clearAllCacheOnly,
-                        onClearAllDownloads = viewModel::clearAllDownloadedMusic,
-                        onLogout = {
+            TiktuzScreen.LOGIN -> {
+                LoginScreen(
+                    loginState = loginState,
+                    onBack = { currentScreen = TiktuzScreen.LIBRARY },
+                    onConnect = { url, user, pass ->
+                        viewModel.connectServer(url, user, pass) {
                             currentScreen = TiktuzScreen.LIBRARY
-                            viewModel.logout()
                         }
-                    )
-                }
+                    }
+                )
+            }
+
+            TiktuzScreen.NOW_PLAYING -> {
+                NowPlayingScreen(
+                    playerState = playerState,
+                    sleepTimerState = sleepTimerState,
+                    lyricsState = lyricsState,
+                    settings = settings,
+                    buildCoverUrl = viewModel::buildCoverUrl,
+                    onBack = { currentScreen = TiktuzScreen.LIBRARY },
+                    onOpenCarMode = { currentScreen = TiktuzScreen.CAR_MODE },
+                    onTogglePlayPause = viewModel.playerController::togglePlayPause,
+                    onNext = viewModel.playerController::next,
+                    onPrevious = viewModel.playerController::previous,
+                    onSeekTo = viewModel.playerController::seekTo,
+                    onToggleShuffle = viewModel.playerController::toggleShuffle,
+                    onCycleRepeat = viewModel.playerController::cycleRepeatMode,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onDownloadSong = viewModel::downloadSingleSong,
+                    onDeleteLocalSong = viewModel::deleteLocalSong,
+                    onPlayFromQueue = viewModel.playerController::playFromQueueIndex,
+                    onLoadLyrics = viewModel::loadLyricsForCurrentSong,
+                    onStartSleepMinutes = viewModel.sleepTimerManager::startMinutes,
+                    onStartSleepEndOfTrack = viewModel.sleepTimerManager::startEndOfTrack,
+                    onCancelSleepTimer = viewModel.sleepTimerManager::cancel
+                )
+            }
+
+            TiktuzScreen.CAR_MODE -> {
+                CarModeScreen(
+                    playerState = playerState,
+                    sleepTimerState = sleepTimerState,
+                    onExit = { currentScreen = TiktuzScreen.LIBRARY },
+                    onTogglePlayPause = viewModel.playerController::togglePlayPause,
+                    onNext = viewModel.playerController::next,
+                    onPrevious = viewModel.playerController::previous,
+                    onToggleShuffle = viewModel.playerController::toggleShuffle,
+                    onShuffleAllFallback = viewModel::shuffleVisibleSongs,
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onStartSleepMinutes = viewModel.sleepTimerManager::startMinutes,
+                    onStartSleepEndOfTrack = viewModel.sleepTimerManager::startEndOfTrack,
+                    onCancelSleepTimer = viewModel.sleepTimerManager::cancel
+                )
+            }
+
+            TiktuzScreen.SETTINGS -> {
+                SettingsScreen(
+                    settings = settings,
+                    storageStats = storageStats,
+                    downloadState = downloadState,
+                    onBack = { currentScreen = TiktuzScreen.LIBRARY },
+                    onRefreshStats = viewModel::refreshStorageStats,
+                    onScanDeviceMusic = triggerDeviceScan,
+                    onPickLocalFolder = triggerFolderPicker,
+                    onRemoveLocalMusic = viewModel::removeLocalMusicFromLibrary,
+                    onOpenLogin = { currentScreen = TiktuzScreen.LOGIN },
+                    onFormatChange = viewModel::setDownloadFormat,
+                    onBitrateChange = viewModel::setDownloadBitrate,
+                    onWifiOnlyChange = viewModel::setWifiOnlyDownloads,
+                    onHideCoverArtChange = viewModel::setHideCoverArt,
+                    onDownloadAll = viewModel::downloadAllLibrary,
+                    onCancelDownloads = viewModel::cancelDownloads,
+                    onClearCoverCache = viewModel::clearCoverArtCache,
+                    onClearLyricsCache = viewModel::clearLyricsCache,
+                    onClearAllCache = viewModel::clearAllCacheOnly,
+                    onClearAllDownloads = viewModel::clearAllDownloadedMusic,
+                    onDisconnectServer = viewModel::disconnectServer
+                )
             }
         }
 
@@ -186,6 +251,7 @@ fun TiktuzRoot(viewModel: MainViewModel) {
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(bottom = 86.dp, start = 12.dp, end = 12.dp)
         )
     }

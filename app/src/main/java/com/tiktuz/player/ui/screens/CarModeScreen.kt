@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,7 +98,8 @@ fun CarModeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF050608))
-            .padding(horizontal = 20.dp, vertical = 22.dp)
+            .systemBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -52,7 +53,9 @@ data class AppSettings(
     val downloadBitrate: Int = 96,
     val wifiOnlyDownloads: Boolean = true,
     val hideCoverArt: Boolean = false,
-    val sortOrder: SortOrder = SortOrder.RECENT
+    val sortOrder: SortOrder = SortOrder.RECENT,
+    val localFolderUris: Set<String> = emptySet(),
+    val localMediaScanEnabled: Boolean = false
 )
 
 data class PlaybackResumeState(
@@ -75,6 +78,8 @@ class SettingsRepository(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val HIDE_COVER_ART = booleanPreferencesKey("hide_cover_art")
         val SORT_ORDER = stringPreferencesKey("sort_order")
+        val LOCAL_FOLDER_URIS = stringSetPreferencesKey("local_folder_uris")
+        val LOCAL_MEDIA_SCAN = booleanPreferencesKey("local_media_scan_enabled")
 
         // Resume state
         val RESUME_QUEUE_IDS = stringPreferencesKey("resume_queue_ids")
@@ -96,7 +101,9 @@ class SettingsRepository(private val context: Context) {
             downloadBitrate = prefs[Keys.DOWNLOAD_BITRATE] ?: 96,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
             hideCoverArt = prefs[Keys.HIDE_COVER_ART] ?: false,
-            sortOrder = SortOrder.fromName(prefs[Keys.SORT_ORDER])
+            sortOrder = SortOrder.fromName(prefs[Keys.SORT_ORDER]),
+            localFolderUris = prefs[Keys.LOCAL_FOLDER_URIS] ?: emptySet(),
+            localMediaScanEnabled = prefs[Keys.LOCAL_MEDIA_SCAN] ?: false
         )
     }
 
@@ -152,6 +159,33 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSortOrder(order: SortOrder) {
         context.dataStore.edit { prefs ->
             prefs[Keys.SORT_ORDER] = order.name
+        }
+    }
+
+    suspend fun addLocalFolderUri(uri: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LOCAL_FOLDER_URIS] ?: emptySet()
+            prefs[Keys.LOCAL_FOLDER_URIS] = current + uri
+        }
+    }
+
+    suspend fun removeLocalFolderUri(uri: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LOCAL_FOLDER_URIS] ?: emptySet()
+            prefs[Keys.LOCAL_FOLDER_URIS] = current - uri
+        }
+    }
+
+    suspend fun clearLocalSources() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.LOCAL_FOLDER_URIS)
+            prefs[Keys.LOCAL_MEDIA_SCAN] = false
+        }
+    }
+
+    suspend fun setLocalMediaScanEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LOCAL_MEDIA_SCAN] = enabled
         }
     }
 

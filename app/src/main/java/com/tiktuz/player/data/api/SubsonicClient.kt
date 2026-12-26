@@ -249,6 +249,7 @@ class SubsonicClient(
 ) {
     private val random = SecureRandom()
     private val saltChars = "abcdefghijklmnopqrstuvwxyz0123456789"
+    private val sessionCoverSalt: String by lazy { generateSalt() }
 
     private fun generateSalt(length: Int = 8): String {
         val sb = StringBuilder(length)
@@ -262,12 +263,13 @@ class SubsonicClient(
         config: ServerConfig,
         endpoint: String,
         params: Map<String, String> = emptyMap(),
-        includeJsonFormat: Boolean = true
+        includeJsonFormat: Boolean = true,
+        fixedSalt: String? = null
     ): HttpUrl {
         val base = SubsonicParser.normalizeBaseUrl(config.url)
         val parsed = base.toHttpUrlOrNull()
             ?: throw IOException("URL del servidor inválida: ${config.url}")
-        val salt = generateSalt()
+        val salt = fixedSalt ?: generateSalt()
         val token = SubsonicParser.md5Hex(config.password + salt)
 
         val builder = parsed.newBuilder()
@@ -314,7 +316,8 @@ class SubsonicClient(
             config = config,
             endpoint = "getCoverArt.view",
             params = mapOf("id" to coverArtId, "size" to size.toString()),
-            includeJsonFormat = false
+            includeJsonFormat = false,
+            fixedSalt = sessionCoverSalt
         ).toString()
     }
 

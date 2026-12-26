@@ -15,17 +15,20 @@ interface SongDao {
     @Query("SELECT * FROM songs ORDER BY created DESC, title COLLATE NOCASE ASC")
     suspend fun getAllSongs(): List<SongEntity>
 
+    @Query("SELECT * FROM songs WHERE source = :source")
+    suspend fun getSongsBySource(source: String): List<SongEntity>
+
     @Query("SELECT * FROM songs WHERE id = :id LIMIT 1")
     suspend fun getSongById(id: String): SongEntity?
 
     @Query("SELECT * FROM songs WHERE id IN (:ids)")
     suspend fun getSongsByIds(ids: List<String>): List<SongEntity>
 
-    @Query("SELECT * FROM songs WHERE downloadState != 3 OR localPath IS NULL")
+    @Query("SELECT * FROM songs WHERE source = 'subsonic' AND (downloadState != 3 OR localPath IS NULL)")
     suspend fun getNotDownloadedSongs(): List<SongEntity>
 
-    @Query("SELECT * FROM songs WHERE downloadState = 3 AND localPath IS NOT NULL")
-    suspend fun getDownloadedSongs(): List<SongEntity>
+    @Query("SELECT * FROM songs WHERE source = 'subsonic' AND downloadState = 3 AND localPath IS NOT NULL")
+    suspend fun getDownloadedSubsonicSongs(): List<SongEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSongs(songs: List<SongEntity>)
@@ -51,19 +54,26 @@ interface SongDao {
     @Query("UPDATE songs SET downloadState = :state WHERE id = :songId")
     suspend fun updateDownloadState(songId: String, state: Int)
 
-    @Query("UPDATE songs SET downloadState = 0 WHERE downloadState IN (1, 2)")
+    @Query("UPDATE songs SET downloadState = 0 WHERE source = 'subsonic' AND downloadState IN (1, 2)")
     suspend fun resetInProgressDownloads()
 
     @Query(
         """
         UPDATE songs 
         SET localPath = NULL, downloadedFormat = NULL, downloadedSizeBytes = 0, downloadState = 0
+        WHERE source = 'subsonic'
         """
     )
-    suspend fun clearAllDownloadMetadata()
+    suspend fun clearAllSubsonicDownloadMetadata()
 
-    @Query("DELETE FROM songs WHERE id NOT IN (:keepIds)")
-    suspend fun deleteSongsNotIn(keepIds: List<String>)
+    @Query("DELETE FROM songs WHERE id = :songId")
+    suspend fun deleteSongById(songId: String)
+
+    @Query("DELETE FROM songs WHERE source = :source")
+    suspend fun deleteSongsBySource(source: String)
+
+    @Query("DELETE FROM songs WHERE source = 'subsonic' AND id NOT IN (:keepIds)")
+    suspend fun deleteSubsonicSongsNotIn(keepIds: List<String>)
 
     @Query("DELETE FROM songs")
     suspend fun deleteAllSongs()

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,15 +28,18 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -55,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -71,11 +76,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.tiktuz.player.data.db.DownloadState
 import com.tiktuz.player.data.db.PlaylistEntity
 import com.tiktuz.player.data.db.SongEntity
@@ -84,6 +88,7 @@ import com.tiktuz.player.data.prefs.SortOrder
 import com.tiktuz.player.download.DownloadProgressState
 import com.tiktuz.player.playback.PlayerUiState
 import com.tiktuz.player.playback.SleepTimerState
+import com.tiktuz.player.ui.CoverImage
 import com.tiktuz.player.ui.LibraryTab
 import com.tiktuz.player.ui.formatDurationSec
 import com.tiktuz.player.ui.formatTimeMs
@@ -97,7 +102,7 @@ import com.tiktuz.player.ui.theme.TiktuzSurfaceVariant
 @Composable
 fun LibraryScreen(
     allSongsCount: Int,
-    downloadedSongsCount: Int,
+    offlineSongsCount: Int,
     visibleSongs: List<SongEntity>,
     playlists: List<PlaylistEntity>,
     selectedTab: LibraryTab,
@@ -115,6 +120,9 @@ fun LibraryScreen(
     onSearchChange: (String) -> Unit,
     onSortChange: (SortOrder) -> Unit,
     onSync: () -> Unit,
+    onScanDeviceMusic: () -> Unit,
+    onPickLocalFolder: () -> Unit,
+    onOpenLogin: () -> Unit,
     onPlaySong: (SongEntity) -> Unit,
     onShufflePlay: () -> Unit,
     onToggleFavorite: (SongEntity) -> Unit,
@@ -157,7 +165,7 @@ fun LibraryScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "$allSongsCount canciones · $downloadedSongsCount offline",
+                                text = "$allSongsCount canciones · $offlineSongsCount offline",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -172,7 +180,7 @@ fun LibraryScreen(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Sincronizar")
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar")
                         }
                     }
                     IconButton(onClick = onOpenCarMode) {
@@ -208,52 +216,57 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .then(
+                    if (playerState.currentSong == null) Modifier.navigationBarsPadding() else Modifier
+                )
         ) {
-            // Search bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("Buscar canción o artista...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Limpiar")
+            if (allSongsCount > 0 || searchQuery.isNotEmpty()) {
+                // Search bar
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("Buscar canción o artista...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Limpiar")
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = TiktuzSurface,
-                    unfocusedContainerColor = TiktuzSurface,
-                    unfocusedBorderColor = TiktuzSurfaceVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-
-            // Filter tabs
-            if (selectedPlaylist == null) {
-                Row(
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = TiktuzSurface,
+                        unfocusedContainerColor = TiktuzSurface,
+                        unfocusedBorderColor = TiktuzSurfaceVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LibraryTab.entries.forEach { tab ->
-                        val label = when (tab) {
-                            LibraryTab.ALL -> "${tab.label} ($allSongsCount)"
-                            LibraryTab.DOWNLOADED -> "${tab.label} ($downloadedSongsCount)"
-                            else -> tab.label
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+
+                // Filter tabs
+                if (selectedPlaylist == null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LibraryTab.entries.forEach { tab ->
+                            val label = when (tab) {
+                                LibraryTab.ALL -> "${tab.label} ($allSongsCount)"
+                                LibraryTab.DOWNLOADED -> "${tab.label} ($offlineSongsCount)"
+                                else -> tab.label
+                            }
+                            FilterChip(
+                                selected = selectedTab == tab,
+                                onClick = { onSelectTab(tab) },
+                                label = { Text(label) }
+                            )
                         }
-                        FilterChip(
-                            selected = selectedTab == tab,
-                            onClick = { onSelectTab(tab) },
-                            label = { Text(label) }
-                        )
                     }
                 }
             }
@@ -266,12 +279,24 @@ fun LibraryScreen(
                 )
             }
 
-            // Show playlists list if on PLAYLISTS tab and no playlist selected
-            if (selectedTab == LibraryTab.PLAYLISTS && selectedPlaylist == null) {
+            if (allSongsCount == 0 && searchQuery.isBlank()) {
+                WelcomeEmptyLibrary(
+                    isSyncing = isSyncing,
+                    serverConfigured = settings.server.isConfigured,
+                    onScanDeviceMusic = onScanDeviceMusic,
+                    onPickLocalFolder = onPickLocalFolder,
+                    onOpenLogin = onOpenLogin,
+                    onSync = onSync
+                )
+            } else if (selectedTab == LibraryTab.PLAYLISTS && selectedPlaylist == null) {
                 if (playlists.isEmpty()) {
                     EmptyStateBox(
                         title = "Sin playlists todavía",
-                        subtitle = "Crea playlists en Navidrome y pulsa sincronizar arriba."
+                        subtitle = if (settings.server.isConfigured) {
+                            "Crea playlists en Navidrome y pulsa actualizar arriba."
+                        } else {
+                            "Las playlists se sincronizan cuando conectas un servidor Navidrome en Configuración."
+                        }
                     )
                 } else {
                     LazyColumn(
@@ -324,7 +349,7 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                // Action row: Shuffle + Download All / List + Sort
+                // Action row: Shuffle + Download All (only when server is configured) + Sort
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -347,39 +372,59 @@ fun LibraryScreen(
                         Text("Aleatorio", maxLines = 1)
                     }
 
-                    val pendingCount = visibleSongs.count { !it.isDownloaded }
-                    FilledTonalButton(
-                        onClick = {
-                            if (selectedPlaylist != null || selectedTab == LibraryTab.FAVORITES) {
-                                onDownloadList(visibleSongs)
-                            } else {
-                                onDownloadAll()
-                            }
-                        },
-                        enabled = !downloadState.isDownloading && pendingCount > 0,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = TiktuzSurfaceVariant
-                        ),
-                        modifier = Modifier.weight(1.1f)
-                    ) {
-                        Icon(
-                            imageVector = if (pendingCount == 0) {
-                                Icons.Rounded.DownloadDone
-                            } else {
-                                Icons.Rounded.CloudDownload
+                    if (settings.server.isConfigured) {
+                        val pendingCount = visibleSongs.count { !it.isDownloaded && !it.isLocalDevice }
+                        FilledTonalButton(
+                            onClick = {
+                                if (selectedPlaylist != null || selectedTab == LibraryTab.FAVORITES) {
+                                    onDownloadList(visibleSongs)
+                                } else {
+                                    onDownloadAll()
+                                }
                             },
-                            contentDescription = null,
-                            tint = if (pendingCount == 0) TiktuzMint else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (pendingCount == 0) "Todo offline" else "Bajar ($pendingCount)",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            enabled = !downloadState.isDownloading && pendingCount > 0,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = TiktuzSurfaceVariant
+                            ),
+                            modifier = Modifier.weight(1.1f)
+                        ) {
+                            Icon(
+                                imageVector = if (pendingCount == 0) {
+                                    Icons.Rounded.DownloadDone
+                                } else {
+                                    Icons.Rounded.CloudDownload
+                                },
+                                contentDescription = null,
+                                tint = if (pendingCount == 0) TiktuzMint else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (pendingCount == 0) "Todo offline" else "Bajar ($pendingCount)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onPickLocalFolder,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = TiktuzSurfaceVariant
+                            ),
+                            modifier = Modifier.weight(1.1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Carpeta", maxLines = 1)
+                        }
                     }
 
                     if (selectedPlaylist == null) {
@@ -428,16 +473,16 @@ fun LibraryScreen(
                         title = if (searchQuery.isNotBlank()) {
                             "Sin resultados"
                         } else if (selectedTab == LibraryTab.DOWNLOADED) {
-                            "Aún no descargas canciones"
+                            "Sin canciones offline aún"
                         } else if (selectedTab == LibraryTab.FAVORITES) {
                             "Sin favoritas todavía"
                         } else {
-                            "Biblioteca vacía"
+                            "Sin canciones en esta vista"
                         },
                         subtitle = if (selectedTab == LibraryTab.DOWNLOADED) {
-                            "Pulsa \"Bajar\" en la pestaña Todas para guardar tu música en ${settings.downloadFormat.apiValue.uppercase()} ligero."
+                            "Pulsa \"Bajar\" en Todas para descargar tu música en ${settings.downloadFormat.apiValue.uppercase()} o escanea canciones de tu teléfono."
                         } else {
-                            "Toca el botón de actualizar arriba para traer tus canciones."
+                            "Prueba otra búsqueda o actualiza tu biblioteca."
                         }
                     )
                 } else {
@@ -460,6 +505,103 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeEmptyLibrary(
+    isSyncing: Boolean,
+    serverConfigured: Boolean,
+    onScanDeviceMusic: () -> Unit,
+    onPickLocalFolder: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onSync: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(74.dp)
+                .clip(CircleShape)
+                .background(TiktuzAccent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = TiktuzAccent,
+                modifier = Modifier.size(38.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = "Tu música, sin rodeos",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Escucha canciones guardadas en tu teléfono o conecta tu servidor Navidrome / Subsonic.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(26.dp))
+
+        Button(
+            onClick = onScanDeviceMusic,
+            enabled = !isSyncing,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+        ) {
+            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Buscar música en este teléfono")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        FilledTonalButton(
+            onClick = onPickLocalFolder,
+            enabled = !isSyncing,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = TiktuzSurfaceVariant
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+        ) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Elegir carpeta local")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+            onClick = if (serverConfigured) onSync else onOpenLogin,
+            enabled = !isSyncing,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+        ) {
+            Icon(Icons.Rounded.Cloud, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(if (serverConfigured) "Sincronizar servidor Navidrome" else "Conectar servidor Navidrome")
         }
     }
 }
@@ -553,10 +695,11 @@ private fun SongRow(
                 contentAlignment = Alignment.Center
             ) {
                 if (coverUrl != null) {
-                    AsyncImage(
-                        model = coverUrl,
+                    CoverImage(
+                        coverArtId = song.coverArtId,
+                        coverUrl = coverUrl,
+                        sizePx = 140,
                         contentDescription = null,
-                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -584,8 +727,16 @@ private fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                when (song.downloadState) {
-                    DownloadState.DOWNLOADED -> {
+                when {
+                    song.isLocalDevice -> {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = "Local",
+                            tint = TiktuzGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    song.downloadState == DownloadState.DOWNLOADED -> {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = "Descargada",
@@ -593,7 +744,7 @@ private fun SongRow(
                             modifier = Modifier.size(13.dp)
                         )
                     }
-                    DownloadState.DOWNLOADING, DownloadState.QUEUED -> {
+                    song.downloadState == DownloadState.DOWNLOADING || song.downloadState == DownloadState.QUEUED -> {
                         CircularProgressIndicator(
                             modifier = Modifier.size(12.dp),
                             strokeWidth = 1.8.dp,
@@ -639,7 +790,18 @@ private fun SongRow(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false }
             ) {
-                if (song.isDownloaded) {
+                if (song.isLocalDevice) {
+                    DropdownMenuItem(
+                        text = { Text("Quitar de la lista") },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDeleteLocal()
+                        }
+                    )
+                } else if (song.isDownloaded) {
                     DropdownMenuItem(
                         text = {
                             Text("Eliminar descarga (${song.downloadedFormat?.uppercase() ?: ""})")
@@ -687,7 +849,7 @@ private fun MiniPlayerBar(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column {
+        Column(modifier = Modifier.navigationBarsPadding()) {
             val progress = if (playerState.durationMs > 0L) {
                 (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
             } else {
@@ -717,10 +879,11 @@ private fun MiniPlayerBar(
                         contentAlignment = Alignment.Center
                     ) {
                         if (coverUrl != null) {
-                            AsyncImage(
-                                model = coverUrl,
+                            CoverImage(
+                                coverArtId = song.coverArtId,
+                                coverUrl = coverUrl,
+                                sizePx = 160,
                                 contentDescription = null,
-                                contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -750,7 +913,7 @@ private fun MiniPlayerBar(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(TiktuzMint)
+                                    .background(if (song.isLocalDevice) TiktuzGold else TiktuzMint)
                             )
                         }
                         Text(
@@ -826,13 +989,15 @@ private fun EmptyStateBox(title: String, subtitle: String) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
         }
     }

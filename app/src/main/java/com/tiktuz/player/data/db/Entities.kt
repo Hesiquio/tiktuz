@@ -12,6 +12,11 @@ object DownloadState {
     const val FAILED = 4
 }
 
+object SongSource {
+    const val SUBSONIC = "subsonic"
+    const val LOCAL = "local"
+}
+
 @Entity(tableName = "songs")
 data class SongEntity(
     @PrimaryKey val id: String,
@@ -27,10 +32,14 @@ data class SongEntity(
     val localPath: String? = null,
     val downloadedFormat: String? = null,
     val downloadedSizeBytes: Long = 0L,
-    val downloadState: Int = DownloadState.NOT_DOWNLOADED
+    val downloadState: Int = DownloadState.NOT_DOWNLOADED,
+    val source: String = SongSource.SUBSONIC
 ) {
+    val isLocalDevice: Boolean
+        get() = source == SongSource.LOCAL
+
     val isDownloaded: Boolean
-        get() = downloadState == DownloadState.DOWNLOADED && !localPath.isNullOrBlank()
+        get() = (downloadState == DownloadState.DOWNLOADED || isLocalDevice) && !localPath.isNullOrBlank()
 }
 
 @Entity(tableName = "playlists")

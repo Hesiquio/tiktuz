@@ -1,11 +1,13 @@
 package com.tiktuz.player.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tiktuz.player.TiktuzApp
 import com.tiktuz.player.data.StorageStats
 import com.tiktuz.player.data.api.ParsedLyrics
+import com.tiktuz.player.data.db.DownloadState
 import com.tiktuz.player.data.db.PlaylistEntity
 import com.tiktuz.player.data.db.SongEntity
 import com.tiktuz.player.data.prefs.AppSettings
@@ -26,13 +28,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LibraryTab(val label: String) {
     ALL("Todas"),
     FAVORITES("Favoritas"),
-    DOWNLOADED("Descargadas"),
+    DOWNLOADED("Offline"),
     PLAYLISTS("Playlists")
 }
 
@@ -123,7 +124,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Preserve playlist track order when inside a playlist unless user searches
         if (tab == LibraryTab.PLAYLISTS && activePl != null) {
             searched
         } else {
@@ -140,7 +140,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            // Surface download completion/error messages cleanly
             downloadState.collect { st ->
                 if (!st.statusMessage.isNullOrBlank()) {
                     _snackbarMessage.value = st.statusMessage
@@ -184,20 +183,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun connectServer(url: String, username: String, password: String) {
+    fun connectServer(
+        url: String,
+        username: String,
+        password: String,
+        onConnected: () -> Unit = {}
+    ) {
         if (url.isBlank() || username.isBlank() || password.isBlank()) {
             _loginState.value = LoginUiState(errorMessage = "Completa URL, usuario y contraseña")
             return
         }
         viewModelScope.launch {
             _loginState.value = LoginUiState(isConnecting = true)
-            val cfg = ServerConfig(url = url.trim().trimEnd('/'), username = username.trim(), password = password)
+            val cfg = ServerConfig(
+                url = url.trim().trimEnd('/'),
+                username = username.trim(),
+                password = password
+            )
             val pingResult = repository.api.ping(cfg)
             pingResult.fold(
                 onSuccess = { serverInfo ->
                     repository.settings.saveServerConfig(cfg.url, cfg.username, cfg.password)
                     _loginState.value = LoginUiState(isConnecting = false)
                     _snackbarMessage.value = "Conectado a $serverInfo"
+                    onConnected()
                     syncLibrary()
                 },
                 onFailure = { err ->
@@ -207,6 +216,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             )
+        }
+    }
+
+    fun syncAllSources() {
+        if (_isSyncing.value) return
+        viewModelScope.launch {
+            val current = repository.settings.getSettings()
+            val hasServer = current.server.isConfigured
+            val hasLocal = current.localMediaScanEnabled || current.localFolderUris.isNotEmpty()
+
+            if (!hasServer && !hasLocal) {
+                _snackbarMessage.value = "Escanea música de tu teléfono o conecta un servidor primero"
+                return@launch
+            }
+
+            _isSyncing.value = true
+            val parts = ArrayList<String>()
+
+            if (hasServer) {
+                repository.syncLibrary().fold(
+                    onSuccess = { count -> parts.add("$count del servidor") },
+                    onFailure = { err -> parts.add("servidor sin conexión (${err.message ?: "error"})") }
+                )
+            }
+            if (hasLocal) {
+                repository.rescanAllLocalSources().onSuccess { count ->
+                    parts.add("$count locales")
+                }
+            }
+
+            _isSyncing.value = false
+            refreshStorageStats()
+            if (parts.isNotEmpty()) {
+                _snackbarMessage.value = "Actualizado: ${parts.joinToString(" · ")}"
+            }
         }
     }
 
@@ -225,6 +269,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _snackbarMessage.value = "No se pudo sincronizar: ${err.message ?: "sin conexión"}"
                 }
             )
+        }
+    }
+
+    fun scanDeviceMusic() {
+        if (_isSyncing.value) return
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val result = repository.scanDeviceMusic()
+            _isSyncing.value = false
+            result.fold(
+                onSuccess = { count ->
+                    refreshStorageStats()
+                    _snackbarMessage.value = if (count > 0) {
+                        "Se encontraron $count canciones en tu teléfono"
+                    } else {
+                        "No se encontró música en el teléfono. Prueba eligiendo una carpeta."
+                    }
+                },
+                onFailure = { err ->
+                    _snackbarMessage.value = "Error al escanear: ${err.message ?: "desconocido"}"
+                }
+            )
+        }
+    }
+
+    fun addLocalFolder(treeUri: Uri) {
+        if (_isSyncing.value) return
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val result = repository.addAndScanLocalFolder(treeUri)
+            _isSyncing.value = false
+            result.fold(
+                onSuccess = { count ->
+                    refreshStorageStats()
+                    _snackbarMessage.value = if (count > 0) {
+                        "Se agregaron $count canciones desde la carpeta"
+                    } else {
+                        "No se encontraron archivos de audio en esa carpeta"
+                    }
+                },
+                onFailure = { err ->
+                    _snackbarMessage.value = "No se pudo leer la carpeta: ${err.message ?: "error"}"
+                }
+            )
+        }
+    }
+
+    fun removeLocalMusicFromLibrary() {
+        viewModelScope.launch {
+            repository.removeLocalMusicFromLibrary()
+            refreshStorageStats()
+            _snackbarMessage.value = "Música local quitada de Tiktuz (tus archivos siguen intactos)"
         }
     }
 
@@ -254,15 +350,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadSongs(songs: List<SongEntity>) {
-        val ids = songs.filter { !it.isDownloaded }.map { it.id }
+        val ids = songs.filter { !it.isDownloaded && !it.isLocalDevice }.map { it.id }
         if (ids.isEmpty()) {
-            _snackbarMessage.value = "Todas estas canciones ya están descargadas"
+            _snackbarMessage.value = "Todas estas canciones ya están listas sin conexión"
             return
         }
         MusicDownloadService.startDownloadSongs(app, ids)
     }
 
     fun downloadSingleSong(song: SongEntity) {
+        if (song.isLocalDevice) return
         MusicDownloadService.startDownloadSongs(app, listOf(song.id))
     }
 
@@ -273,16 +370,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteLocalSong(song: SongEntity) {
         viewModelScope.launch {
             repository.deleteLocalSong(song.id)
-            playerController.refreshSongInQueue(
-                song.copy(
-                    localPath = null,
-                    downloadedFormat = null,
-                    downloadedSizeBytes = 0L,
-                    downloadState = com.tiktuz.player.data.db.DownloadState.NOT_DOWNLOADED
+            if (!song.isLocalDevice) {
+                playerController.refreshSongInQueue(
+                    song.copy(
+                        localPath = null,
+                        downloadedFormat = null,
+                        downloadedSizeBytes = 0L,
+                        downloadState = DownloadState.NOT_DOWNLOADED
+                    )
                 )
-            )
+                _snackbarMessage.value = "Descarga eliminada: ${song.title}"
+            } else {
+                _snackbarMessage.value = "Quitada de la lista: ${song.title}"
+            }
             refreshStorageStats()
-            _snackbarMessage.value = "Descarga eliminada: ${song.title}"
         }
     }
 
@@ -364,29 +465,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             MusicDownloadService.cancelDownloads(app)
             repository.clearAllDownloadedMusic()
             refreshStorageStats()
-            _snackbarMessage.value = "Todas las canciones descargadas fueron eliminadas"
+            _snackbarMessage.value = "Todas las descargas del servidor fueron eliminadas"
         }
     }
 
-    fun logout() {
+    fun disconnectServer() {
         viewModelScope.launch {
             MusicDownloadService.cancelDownloads(app)
             sleepTimerManager.cancel()
             playerController.stopAndClear()
-            repository.logoutAndReset()
+            repository.disconnectServerOnly()
             _selectedPlaylist.value = null
             _selectedTab.value = LibraryTab.ALL
             _lyricsState.value = LyricsUiState()
             refreshStorageStats()
+            _snackbarMessage.value = "Servidor desconectado"
         }
     }
 
     fun buildCoverUrl(coverArtId: String?, size: Int = 300): String? {
         val currentSettings = settings.value
-        if (currentSettings.hideCoverArt || coverArtId.isNullOrBlank() || !currentSettings.server.isConfigured) {
+        if (currentSettings.hideCoverArt || coverArtId.isNullOrBlank()) {
+            return null
+        }
+        if (coverArtId.startsWith("content://")) {
+            return coverArtId
+        }
+        if (!currentSettings.server.isConfigured) {
             return null
         }
         return repository.api.buildCoverArtUrl(currentSettings.server, coverArtId, size)
+    }
+
+    fun showNotice(message: String) {
+        _snackbarMessage.value = message
     }
 
     fun clearSnackbar() {

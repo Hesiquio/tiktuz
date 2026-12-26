@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -16,8 +17,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +55,7 @@ import com.tiktuz.player.data.prefs.AudioFormat
 import com.tiktuz.player.download.DownloadProgressState
 import com.tiktuz.player.ui.formatBytes
 import com.tiktuz.player.ui.theme.TiktuzAccent
+import com.tiktuz.player.ui.theme.TiktuzGold
 import com.tiktuz.player.ui.theme.TiktuzMint
 import com.tiktuz.player.ui.theme.TiktuzSurface
 import com.tiktuz.player.ui.theme.TiktuzSurfaceVariant
@@ -63,6 +68,10 @@ fun SettingsScreen(
     downloadState: DownloadProgressState,
     onBack: () -> Unit,
     onRefreshStats: () -> Unit,
+    onScanDeviceMusic: () -> Unit,
+    onPickLocalFolder: () -> Unit,
+    onRemoveLocalMusic: () -> Unit,
+    onOpenLogin: () -> Unit,
     onFormatChange: (AudioFormat) -> Unit,
     onBitrateChange: (Int) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
@@ -73,10 +82,10 @@ fun SettingsScreen(
     onClearLyricsCache: () -> Unit,
     onClearAllCache: () -> Unit,
     onClearAllDownloads: () -> Unit,
-    onLogout: () -> Unit
+    onDisconnectServer: () -> Unit
 ) {
     var confirmDeleteDownloads by remember { mutableStateOf(false) }
-    var confirmLogout by remember { mutableStateOf(false) }
+    var confirmDisconnect by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         onRefreshStats()
@@ -103,10 +112,110 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Download & Audio Format
+            // 1. Local Device Music
+            SettingsSection(title = "Música local del teléfono") {
+                StorageStatRow(
+                    label = "Canciones locales agregadas",
+                    value = "${storageStats.localDeviceSongsCount} canciones",
+                    accentColor = TiktuzGold
+                )
+                if (settings.localFolderUris.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${settings.localFolderUris.size} carpeta(s) seleccionada(s)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onScanDeviceMusic,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Escanear", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onPickLocalFolder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Carpeta", maxLines = 1)
+                    }
+                }
+                if (storageStats.localDeviceSongsCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onRemoveLocalMusic,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Quitar música local de la lista (no borra tus archivos)",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 2. Server Info
+            SettingsSection(title = "Servidor Navidrome / Subsonic") {
+                if (settings.server.isConfigured) {
+                    Text(
+                        text = settings.server.url,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Usuario: ${settings.server.username}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { confirmDisconnect = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Desconectar servidor", color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Text(
+                        text = "No hay servidor conectado. Puedes usar Tiktuz solo con música local o conectar tu Navidrome cuando quieras.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onOpenLogin,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Cloud, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Conectar servidor Navidrome")
+                    }
+                }
+            }
+
+            // 3. Download & Audio Format
             SettingsSection(title = "Descargas y formato de audio") {
                 Text(
                     text = "Formato de descarga",
@@ -160,38 +269,39 @@ fun SettingsScreen(
 
                 SwitchRow(
                     title = "Solo descargar con Wi-Fi",
-                    subtitle = "Evita gastar datos móviles al descargar canciones",
+                    subtitle = "Evita gastar datos móviles al descargar canciones del servidor",
                     checked = settings.wifiOnlyDownloads,
                     onCheckedChange = onWifiOnlyChange
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (downloadState.isDownloading) {
-                    OutlinedButton(
-                        onClick = onCancelDownloads,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Cancelar descarga (${downloadState.completedCount}/${downloadState.totalCount})",
-                            color = TiktuzAccent
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = onDownloadAll,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Descargar toda la biblioteca")
+                if (settings.server.isConfigured) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (downloadState.isDownloading) {
+                        OutlinedButton(
+                            onClick = onCancelDownloads,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Cancelar descarga (${downloadState.completedCount}/${downloadState.totalCount})",
+                                color = TiktuzAccent
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = onDownloadAll,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Descargar toda la biblioteca")
+                        }
                     }
                 }
             }
 
-            // 2. Appearance / Interface
+            // 4. Appearance / Interface
             SettingsSection(title = "Interfaz") {
                 SwitchRow(
                     title = "Ocultar portadas",
@@ -201,12 +311,12 @@ fun SettingsScreen(
                 )
             }
 
-            // 3. Storage & Cache management
+            // 5. Storage & Cache management
             SettingsSection(title = "Almacenamiento y caché") {
                 StorageStatRow(
-                    label = "Canciones descargadas",
+                    label = "Descargadas del servidor",
                     value = "${storageStats.downloadedSongsCount} canciones · ${formatBytes(storageStats.downloadedBytes)}",
-                    accent = true
+                    accentColor = TiktuzMint
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 StorageStatRow(
@@ -272,37 +382,9 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Borrar todas las canciones descargadas",
+                        text = "Borrar descargas del servidor",
                         color = MaterialTheme.colorScheme.error
                     )
-                }
-            }
-
-            // 4. Server Info
-            SettingsSection(title = "Servidor Navidrome / Subsonic") {
-                Text(
-                    text = settings.server.url,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Usuario: ${settings.server.username}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { confirmLogout = true },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Desconectar servidor", color = MaterialTheme.colorScheme.error)
                 }
             }
 
@@ -313,9 +395,9 @@ fun SettingsScreen(
     if (confirmDeleteDownloads) {
         AlertDialog(
             onDismissRequest = { confirmDeleteDownloads = false },
-            title = { Text("¿Borrar música descargada?") },
+            title = { Text("¿Borrar descargas del servidor?") },
             text = {
-                Text("Se eliminarán ${storageStats.downloadedSongsCount} canciones descargadas (${formatBytes(storageStats.downloadedBytes)}) del teléfono. Tu servidor no se verá afectado.")
+                Text("Se eliminarán ${storageStats.downloadedSongsCount} canciones descargadas (${formatBytes(storageStats.downloadedBytes)}) de la app. Tu servidor y tus archivos locales del teléfono no se verán afectados.")
             },
             confirmButton = {
                 TextButton(
@@ -335,25 +417,25 @@ fun SettingsScreen(
         )
     }
 
-    if (confirmLogout) {
+    if (confirmDisconnect) {
         AlertDialog(
-            onDismissRequest = { confirmLogout = false },
+            onDismissRequest = { confirmDisconnect = false },
             title = { Text("¿Desconectar servidor?") },
             text = {
-                Text("Se borrarán tus credenciales locales, caché y canciones descargadas de este teléfono.")
+                Text("Se quitarán las canciones y descargas de tu servidor Navidrome. Tu música local del teléfono se conservará.")
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmLogout = false
-                        onLogout()
+                        confirmDisconnect = false
+                        onDisconnectServer()
                     }
                 ) {
                     Text("Desconectar", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) {
+                TextButton(onClick = { confirmDisconnect = false }) {
                     Text("Cancelar")
                 }
             }
@@ -413,7 +495,7 @@ private fun SwitchRow(
 private fun StorageStatRow(
     label: String,
     value: String,
-    accent: Boolean = false
+    accentColor: androidx.compose.ui.graphics.Color? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -429,7 +511,7 @@ private fun StorageStatRow(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
-            color = if (accent) TiktuzMint else MaterialTheme.colorScheme.onSurface
+            color = accentColor ?: MaterialTheme.colorScheme.onSurface
         )
     }
 }

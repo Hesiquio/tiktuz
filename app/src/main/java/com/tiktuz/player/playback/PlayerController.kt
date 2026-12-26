@@ -127,9 +127,9 @@ class PlayerController(
                 syncStateFromPlayer(mc)
                 persistCurrentPlaybackState()
 
-                // Soft scrobble to Navidrome when online
+                // Soft scrobble to Navidrome when online (only for server tracks)
                 val songId = mediaItem?.mediaId
-                if (!songId.isNullOrBlank() && isNetworkAvailable()) {
+                if (!songId.isNullOrBlank() && !songId.startsWith("local_") && isNetworkAvailable()) {
                     scope.launch(Dispatchers.IO) {
                         val cfg = repository.settings.getSettings().server
                         if (cfg.isConfigured) {
@@ -442,7 +442,12 @@ class PlayerController(
     private fun buildMediaItem(song: SongEntity, settings: AppSettings): MediaItem {
         val localValid = repository.isValidLocalFile(song)
         val uri = if (localValid) {
-            Uri.fromFile(File(song.localPath!!))
+            val path = song.localPath!!
+            if (path.startsWith("content://")) {
+                Uri.parse(path)
+            } else {
+                Uri.fromFile(File(path))
+            }
         } else {
             Uri.parse(
                 repository.api.buildStreamUrl(
@@ -459,10 +464,14 @@ class PlayerController(
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
 
-        if (!settings.hideCoverArt && !song.coverArtId.isNullOrBlank() && settings.server.isConfigured) {
-            metadataBuilder.setArtworkUri(
-                Uri.parse(repository.api.buildCoverArtUrl(settings.server, song.coverArtId, 500))
-            )
+        if (!settings.hideCoverArt && !song.coverArtId.isNullOrBlank()) {
+            if (song.coverArtId.startsWith("content://")) {
+                metadataBuilder.setArtworkUri(Uri.parse(song.coverArtId))
+            } else if (settings.server.isConfigured) {
+                metadataBuilder.setArtworkUri(
+                    Uri.parse(repository.api.buildCoverArtUrl(settings.server, song.coverArtId, 500))
+                )
+            }
         }
 
         return MediaItem.Builder()

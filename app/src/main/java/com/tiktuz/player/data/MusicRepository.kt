@@ -1,6 +1,7 @@
 package com.tiktuz.player.data
 
 import android.content.Context
+import android.net.Uri
 import coil.ImageLoader
 import com.tiktuz.player.data.api.ParsedLyrics
 import com.tiktuz.player.data.api.SubsonicClient
@@ -9,7 +10,9 @@ import com.tiktuz.player.data.db.DownloadState
 import com.tiktuz.player.data.db.LyricsEntity
 import com.tiktuz.player.data.db.PlaylistEntity
 import com.tiktuz.player.data.db.SongEntity
+import com.tiktuz.player.data.db.SongSource
 import com.tiktuz.player.data.db.TiktuzDatabase
+import com.tiktuz.player.data.local.LocalMusicScanner
 import com.tiktuz.player.data.prefs.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +22,7 @@ import java.io.File
 data class StorageStats(
     val downloadedSongsCount: Int = 0,
     val downloadedBytes: Long = 0L,
+    val localDeviceSongsCount: Int = 0,
     val coverCacheBytes: Long = 0L,
     val cachedLyricsCount: Int = 0
 )
@@ -69,15 +73,14 @@ class MusicRepository(
                 throw IllegalStateException("Servidor no configurado")
             }
 
-            // Preserve existing local download metadata for already downloaded tracks
-            val existingById = songDao.getAllSongs().associateBy { it.id }
+            // Only touch subsonic songs — preserve local device songs untouched
+            val existingById = songDao.getSongsBySource(SongSource.SUBSONIC).associateBy { it.id }
             val remoteSongs = api.fetchAllSongs(config)
 
             val merged = remoteSongs.map { remote ->
                 val prev = existingById[remote.id]
                 val validLocalFile = prev?.localPath?.let { path ->
-                    val f = File(path)
-                    f.exists() && f.length() > 1024L
+                    !path.startsWith("content://") && File(path).let { it.exists() && it.length() > 1024L }
                 } == true
 
                 SongEntity(
@@ -94,26 +97,24 @@ class MusicRepository(
                     localPath = if (validLocalFile) prev?.localPath else null,
                     downloadedFormat = if (validLocalFile) prev?.downloadedFormat else null,
                     downloadedSizeBytes = if (validLocalFile) prev?.downloadedSizeBytes ?: 0L else 0L,
-                    downloadState = if (validLocalFile) DownloadState.DOWNLOADED else DownloadState.NOT_DOWNLOADED
+                    downloadState = if (validLocalFile) DownloadState.DOWNLOADED else DownloadState.NOT_DOWNLOADED,
+                    source = SongSource.SUBSONIC
                 )
             }
 
             if (merged.isNotEmpty()) {
                 songDao.upsertSongs(merged)
-                // Clean up songs deleted from server (and remove their local files)
                 val keepIds = merged.map { it.id }.toSet()
                 existingById.values
                     .filter { it.id !in keepIds }
                     .forEach { removed ->
-                        removed.localPath?.let { File(it).delete() }
+                        removed.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it).delete() }
                     }
-                // Room SQLite max bind args is 999, so only delete stale if small or do in-memory diff
                 if (keepIds.size <= 900) {
-                    songDao.deleteSongsNotIn(keepIds.toList())
+                    songDao.deleteSubsonicSongsNotIn(keepIds.toList())
                 }
             }
 
-            // Sync playlists
             runCatching {
                 val playlists = api.fetchPlaylists(config)
                 playlistDao.deleteAllPlaylistSongs()
@@ -139,19 +140,88 @@ class MusicRepository(
         }
     }
 
+    suspend fun scanDeviceMusic(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            settings.setLocalMediaScanEnabled(true)
+            val existingLocal = songDao.getSongsBySource(SongSource.LOCAL).associateBy { it.id }
+            val scanned = LocalMusicScanner.scanDeviceMediaStore(context, existingLocal)
+            // Keep SAF folder songs while replacing MediaStore entries
+            val safExisting = existingLocal.values.filter { it.id.startsWith("local_saf_") }
+            songDao.deleteSongsBySource(SongSource.LOCAL)
+            if (safExisting.isNotEmpty()) {
+                songDao.upsertSongs(safExisting)
+            }
+            if (scanned.isNotEmpty()) {
+                songDao.upsertSongs(scanned)
+            }
+            scanned.size
+        }
+    }
+
+    suspend fun addAndScanLocalFolder(treeUri: Uri): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            settings.addLocalFolderUri(treeUri.toString())
+            val existingLocal = songDao.getSongsBySource(SongSource.LOCAL).associateBy { it.id }
+            val scanned = LocalMusicScanner.scanFolderTree(context, treeUri, existingLocal)
+            if (scanned.isNotEmpty()) {
+                songDao.upsertSongs(scanned)
+            }
+            scanned.size
+        }
+    }
+
+    suspend fun rescanAllLocalSources(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val currentSettings = settings.getSettings()
+            val existingLocal = songDao.getSongsBySource(SongSource.LOCAL).associateBy { it.id }
+            val collected = LinkedHashMap<String, SongEntity>()
+
+            if (currentSettings.localMediaScanEnabled) {
+                LocalMusicScanner.scanDeviceMediaStore(context, existingLocal).forEach {
+                    collected[it.id] = it
+                }
+            }
+            for (uriStr in currentSettings.localFolderUris) {
+                runCatching {
+                    LocalMusicScanner.scanFolderTree(context, Uri.parse(uriStr), existingLocal).forEach {
+                        collected[it.id] = it
+                    }
+                }
+            }
+
+            songDao.deleteSongsBySource(SongSource.LOCAL)
+            if (collected.isNotEmpty()) {
+                songDao.upsertSongs(collected.values.toList())
+            }
+            collected.size
+        }
+    }
+
+    suspend fun removeLocalMusicFromLibrary() = withContext(Dispatchers.IO) {
+        songDao.deleteSongsBySource(SongSource.LOCAL)
+        settings.clearLocalSources()
+    }
+
     suspend fun toggleStar(song: SongEntity): Boolean = withContext(Dispatchers.IO) {
         val newStarred = !song.starred
         songDao.updateStarred(song.id, newStarred)
-        val config = settings.getSettings().server
-        if (config.isConfigured) {
-            runCatching { api.setStarred(config, song.id, newStarred) }
+        if (!song.isLocalDevice) {
+            val config = settings.getSettings().server
+            if (config.isConfigured) {
+                runCatching { api.setStarred(config, song.id, newStarred) }
+            }
         }
         newStarred
     }
 
     suspend fun deleteLocalSong(songId: String) = withContext(Dispatchers.IO) {
         val song = songDao.getSongById(songId) ?: return@withContext
-        song.localPath?.let { File(it).delete() }
+        if (song.isLocalDevice) {
+            // Only remove from Tiktuz list — NEVER delete user's personal audio file on device!
+            songDao.deleteSongById(songId)
+            return@withContext
+        }
+        song.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it).delete() }
         songDao.updateDownloadInfo(
             songId = songId,
             localPath = null,
@@ -173,6 +243,8 @@ class MusicRepository(
                 }
             }
 
+            if (song.isLocalDevice) return@withContext null
+
             val config = settings.getSettings().server
             if (!config.isConfigured) return@withContext null
 
@@ -191,17 +263,17 @@ class MusicRepository(
         }
 
     suspend fun computeStorageStats(): StorageStats = withContext(Dispatchers.IO) {
-        val downloaded = songDao.getDownloadedSongs()
+        val downloaded = songDao.getDownloadedSubsonicSongs()
         var validCount = 0
         var totalMusicBytes = 0L
         for (song in downloaded) {
-            val file = song.localPath?.let { File(it) }
+            val file = song.localPath?.takeIf { !it.startsWith("content://") }?.let { File(it) }
             if (file != null && file.exists()) {
                 validCount++
                 totalMusicBytes += file.length()
             }
         }
-        // Include any orphan files in musicDir
+        val localCount = songDao.getSongsBySource(SongSource.LOCAL).size
         val dirBytes = folderSize(musicDir)
         val coverBytes = folderSize(coverCacheDir)
         val lyricsCount = lyricsDao.getLyricsCount()
@@ -209,6 +281,7 @@ class MusicRepository(
         StorageStats(
             downloadedSongsCount = validCount,
             downloadedBytes = maxOf(totalMusicBytes, dirBytes),
+            localDeviceSongsCount = localCount,
             coverCacheBytes = coverBytes,
             cachedLyricsCount = lyricsCount
         )
@@ -228,7 +301,7 @@ class MusicRepository(
 
     suspend fun clearAllDownloadedMusic() = withContext(Dispatchers.IO) {
         musicDir.listFiles()?.forEach { it.delete() }
-        songDao.clearAllDownloadMetadata()
+        songDao.clearAllSubsonicDownloadMetadata()
     }
 
     suspend fun clearAllCacheOnly() = withContext(Dispatchers.IO) {
@@ -236,17 +309,20 @@ class MusicRepository(
         clearLyricsCache()
     }
 
-    suspend fun logoutAndReset() = withContext(Dispatchers.IO) {
+    suspend fun disconnectServerOnly() = withContext(Dispatchers.IO) {
         clearAllDownloadedMusic()
-        clearAllCacheOnly()
+        clearLyricsCache()
         playlistDao.deleteAllPlaylistSongs()
         playlistDao.deleteAllPlaylists()
-        songDao.deleteAllSongs()
+        songDao.deleteSongsBySource(SongSource.SUBSONIC)
         settings.clearServerConfig()
     }
 
     fun isValidLocalFile(song: SongEntity): Boolean {
         val path = song.localPath ?: return false
+        if (path.startsWith("content://")) {
+            return true
+        }
         val file = File(path)
         return file.exists() && file.length() > 1024L
     }

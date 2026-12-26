@@ -65,18 +65,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
-import coil.compose.AsyncImage
 import com.tiktuz.player.data.db.SongEntity
 import com.tiktuz.player.data.prefs.AppSettings
 import com.tiktuz.player.playback.PlayerUiState
 import com.tiktuz.player.playback.SleepTimerState
+import com.tiktuz.player.ui.CoverImage
 import com.tiktuz.player.ui.LyricsUiState
 import com.tiktuz.player.ui.formatTimeMs
 import com.tiktuz.player.ui.theme.TiktuzAccent
@@ -171,13 +170,17 @@ fun NowPlayingScreen(
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
-                            text = if (playerState.isPlayingFromLocalFile) {
-                                "Offline · ${(song.downloadedFormat ?: "LOCAL").uppercase()}"
-                            } else {
-                                "Streaming · ${settings.downloadFormat.apiValue.uppercase()}"
+                            text = when {
+                                song.isLocalDevice -> "Teléfono · ${song.suffix.uppercase()}"
+                                playerState.isPlayingFromLocalFile -> "Offline · ${(song.downloadedFormat ?: "LOCAL").uppercase()}"
+                                else -> "Streaming · ${settings.downloadFormat.apiValue.uppercase()}"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (playerState.isPlayingFromLocalFile) TiktuzMint else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                song.isLocalDevice -> TiktuzGold
+                                playerState.isPlayingFromLocalFile -> TiktuzMint
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -276,10 +279,11 @@ fun NowPlayingScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         if (coverUrl != null) {
-                            AsyncImage(
-                                model = coverUrl,
+                            CoverImage(
+                                coverArtId = song.coverArtId,
+                                coverUrl = coverUrl,
+                                sizePx = 600,
                                 contentDescription = song.title,
-                                contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -319,20 +323,22 @@ fun NowPlayingScreen(
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        if (song.isDownloaded) onDeleteLocalSong(song) else onDownloadSong(song)
+                if (!song.isLocalDevice) {
+                    IconButton(
+                        onClick = {
+                            if (song.isDownloaded) onDeleteLocalSong(song) else onDownloadSong(song)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (song.isDownloaded) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.CloudDownload
+                            },
+                            contentDescription = if (song.isDownloaded) "Descargada" else "Descargar",
+                            tint = if (song.isDownloaded) TiktuzMint else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                ) {
-                    Icon(
-                        imageVector = if (song.isDownloaded) {
-                            Icons.Rounded.CheckCircle
-                        } else {
-                            Icons.Rounded.CloudDownload
-                        },
-                        contentDescription = if (song.isDownloaded) "Descargada" else "Descargar",
-                        tint = if (song.isDownloaded) TiktuzMint else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
                 IconButton(onClick = { onToggleFavorite(song) }) {

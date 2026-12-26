@@ -1,24 +1,25 @@
 # Tiktuz
 
-Reproductor minimalista de música para **Navidrome / Subsonic** en Android, enfocado en ir directo a tus canciones sin menús pesados de álbumes y en tener tu biblioteca lista para reproducir **sin Wi-Fi** ocupando muy poco espacio.
+Reproductor minimalista de música para **Android** compatible con **archivos locales del teléfono** y servidores **Navidrome / Subsonic**, enfocado en ir directo a tus canciones sin menús pesados de álbumes y en tener tu biblioteca lista para reproducir **sin Wi-Fi** ocupando muy poco espacio.
 
 ## Características
 
-- **Lista directa de canciones:** Abre la app y ve directo a todas tus canciones con buscador instantáneo, botón de **Aleatorio**, ordenamiento (`Recientes`, `Título A-Z`, `Artista A-Z`, `Duración`) y filtros (`Todas`, `Favoritas`, `Descargadas`, `Playlists`).
+- **Música local o Navidrome (sin login obligatorio):** Al abrir la app puedes escanear automáticamente la música guardada en tu teléfono, elegir carpetas locales específicas o conectar tu servidor Navidrome / Subsonic cuando quieras (la sesión se guarda desde la primera vez).
+- **Lista directa de canciones:** Abre la app y ve directo a todas tus canciones con buscador instantáneo, botón de **Aleatorio**, ordenamiento (`Recientes`, `Título A-Z`, `Artista A-Z`, `Duración`) y filtros (`Todas`, `Favoritas`, `Offline`, `Playlists`).
 - **Descargas ligeras en Opus (y opción de MP3):** Usa la transcodificación de Navidrome para descargar toda tu biblioteca o listas específicas en **Opus** (por defecto a 96 kbps, súper ligero y excelente calidad), con opción en Configuración de cambiar a **MP3** y ajustar el bitrate (`64k`, `96k`, `128k`, `192k`) y el modo **Solo Wi-Fi**.
-- **Reproducción offline transparente:** Si la canción ya está descargada, se reproduce directo desde el teléfono sin usar datos ni Wi-Fi.
-- **Temporizador de apagado:** Presets de 5 a 60 minutos o *«Al terminar esta canción»*, con reducción gradual de volumen (*fade-out*) al finalizar.
+- **Reproducción offline transparente:** Si la canción ya está descargada o es local del teléfono, se reproduce directo sin usar datos ni Wi-Fi.
+- **Temporizador de apagado:** Presets de 5 a 60 minutos o *«Al terminar esta canción»*, con reducción gradual de volumen (*fade-out*).
 - **Modo Coche:** Interfaz de alto contraste con botones gigantes y pantalla siempre activa para manejar con seguridad.
 - **Letras (sincronizadas y planas):** Soporta letras sincronizadas LRC (OpenSubsonic `getLyricsBySongId`) con auto-scroll y toque para saltar al verso, además de respaldo clásico (`getLyrics`) y caché offline.
 - **Guardar dónde te quedaste:** Recuerda automáticamente tu cola, canción actual, segundo exacto, modo aleatorio y repetición al cerrar o reabrir la app.
-- **Gestión fácil de caché y almacenamiento:** Consulta cuánto espacio usan tus canciones descargadas, portadas y letras, y limpia la caché en un toque.
+- **Gestión fácil de caché y almacenamiento:** Consulta cuánto espacio usan tus canciones descargadas, locales, portadas y letras, y limpia la caché en un toque.
 - **Ocultar portadas:** Interruptor en Configuración para ocultar carátulas en la lista y el reproductor, haciendo la vista más limpia y ahorrando datos/caché.
 
 ## Instalación en Android
 
-1. Descarga directamente [**tiktuz-v1.0.0.apk**](https://github.com/Hesiquio/tiktuz/raw/main/releases/tiktuz-v1.0.0.apk) (o desde la sección [**Releases**](https://github.com/Hesiquio/tiktuz/releases)) en tu teléfono Android.
-2. Ábrelo e instálalo (si es la primera vez, permite *Instalar apps desconocidas* para tu navegador o gestor de archivos).
-3. Al abrir Tiktuz, ingresa la URL de tu servidor Navidrome (soporta `https://` y servidores locales `http://`), tu usuario y tu contraseña.
+1. Descarga directamente [**tiktuz-v1.0.1.apk**](https://github.com/Hesiquio/tiktuz/raw/main/releases/tiktuz-v1.0.1.apk) (o desde la sección [**Releases**](https://github.com/Hesiquio/tiktuz/releases)) en tu teléfono Android.
+2. Ábrelo e instálalo (si ya tienes `v1.0.0`, se actualiza encima sin perder tus datos ni descargas).
+3. Al abrir Tiktuz, elige entre escanear música de tu teléfono, seleccionar una carpeta local o conectar tu servidor Navidrome.
 
 ## Compilar desde código fuente
 
