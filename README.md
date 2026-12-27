@@ -22,6 +22,18 @@ Reproductor minimalista de música para **Android** compatible con **archivos lo
 2. Ábrelo e instálalo (se actualiza encima sin perder tus datos ni volver a descargar canciones ya guardadas).
 3. Al abrir Tiktuz, elige entre escanear música de tu teléfono, seleccionar una carpeta local o conectar tu servidor Navidrome.
 
+## Stack tecnológico
+
+Aplicación **100% nativa para Android** (minSdk 26 / Android 8.0+, targetSdk 35):
+
+- **Lenguaje y concurrencia:** Kotlin 2.0 + Coroutines / Flow
+- **Interfaz:** Jetpack Compose + Material 3
+- **Reproducción en segundo plano:** AndroidX Media3 (ExoPlayer + `MediaSessionService`)
+- **Persistencia local:** Room (SQLite) + DataStore Preferences
+- **Red e imágenes:** OkHttp (API Subsonic / OpenSubsonic) + Coil
+- **Almacenamiento y carpetas:** Android `MediaStore` + Storage Access Framework (`DocumentFile` / `OpenDocumentTree`)
+- **Build y optimización:** Gradle 8.8, Android Gradle Plugin 8.6, KSP y R8
+
 ## Compilar desde código fuente
 
 Requisitos: JDK 17+ y Android SDK (API 35).
